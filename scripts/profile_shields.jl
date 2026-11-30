@@ -1,13 +1,13 @@
 # Times a shield on a small model and profiles where its time goes, in one run. Run from the repository root:
 #
-#     julia --project=. scripts/profile_shields.jl <model> [online=true] [allocs=false]
+#     julia --project=. scripts/profile_shields.jl <model> [allocs=false]
 #
 # Models (small on purpose, so a profile takes a few minutes at most):
-#   cruise_t       loadCruiseControlModal_t, sensor range 50, g = 1, δ 0.25-1, act_needs_safe_flow = false (modal)
-#   cruise         loadCruiseControlModal, sensor range 50, g = 1, δ 0.25-1 (modal)
-#   oilpump        loadOilPumpModal, period 0.2, g = 0.2, δ 0.2-0.4 (modal)
-#   ball           bouncing ball with input, g = 0.03, δ 0.001-0.032 (modal, as ModalHybridSystem)
-#   ball_adaptive  bouncing ball with input, g0 = 0.06, L = 1, δ 0.001-0.032 (modal adaptive)
+#   cruise_t       loadCruiseControlModal_t, sensor range 50, g = 1, δ 0.25-1, act_needs_safe_flow = false (modal_simple)
+#   cruise         loadCruiseControlModal, sensor range 50, g = 1, δ 0.25-1 (modal_simple)
+#   oilpump        loadOilPumpModal, period 0.2, g = 0.2, δ 0.2-0.4 (modal_simple)
+#   ball           bouncing ball with input, g = 0.03, δ 0.001-0.032 (modal_simple, as ModalHybridSystem)
+#   ball_adaptive  bouncing ball with input, g0 = 0.06, L = 1, δ 0.001-0.032 (modal_simple_adaptive)
 # The ball leaves the state space as allowed, as its old Euclidean shields did in effect.
 #
 # It compiles the code with a warm-up on a coarser grid (twice the granularity), then does one run under @timed and the
@@ -32,7 +32,6 @@ isempty(ARGS) && error("give a model: $(join(MODELS, ", "))")
 model = ARGS[1]
 model in MODELS || error("unknown model $model; the models are $(join(MODELS, ", "))")
 opts = Dict(split(a, "="; limit=2) for a in ARGS[2:end])
-online = parse(Bool, get(opts, "online", "true"))
 allocs = parse(Bool, get(opts, "allocs", "false"))
 
 # scale = 2 is the coarse warm-up
@@ -40,13 +39,13 @@ if startswith(model, "ball")
     sys, T = loadBouncingBallShieldedWithInput()
     msys = ModalHybridSystem(sys)
     exits = (; exit_bad_for_flow=false, exit_bad_for_actions=false)
-    synthesize(scale=1) = model == "ball" ? ReACTed_reachable_cell_modal(msys, T, 0.03scale, 0.001, 0.032; online, exits..., verbose=false) :
-                          ReACTed_reachable_cell_modal_adaptive(msys, T, 0.06scale, 1, 0.001, 0.032; online, exits..., verbose=false)
+    synthesize(scale=1) = model == "ball" ? ReACTed_reachable_cell_modal_simple(msys, T, 0.03scale, 0.001, 0.032; exits..., verbose=false) :
+                          ReACTed_reachable_cell_modal_simple_adaptive(msys, T, 0.06scale, 1, 0.001, 0.032; exits..., verbose=false)
 else
     sys, T, g, δ⁻, δ⁺, ansf = model == "cruise_t" ? (loadCruiseControlModal_t(; sensor_range=50.0)..., 1.0, 0.25, 1.0, false) :
                              model == "cruise" ? (redirect_stdout(() -> loadCruiseControlModal(; sensor_range=50.0), devnull)..., 1.0, 0.25, 1.0, true) :
                              (loadOilPumpModal(; period=0.2)..., 0.2, 0.2, 0.4, true)
-    synthesize(scale=1) = ReACTed_reachable_cell_modal(sys, T, scale * g, δ⁻, δ⁺; online, act_needs_safe_flow=ansf, verbose=false)
+    synthesize(scale=1) = ReACTed_reachable_cell_modal_simple(sys, T, scale * g, δ⁻, δ⁺; act_needs_safe_flow=ansf, verbose=false)
 end
 
 synthesize(2) # warm-up, so the run leaves out compilation
@@ -76,9 +75,9 @@ let in_gc = false, n = 0, n_gc = 0
     end
     global gc_share = n == 0 ? 0.0 : n_gc / n
 end
-@printf("%s online=%s: %.2f s (with the profiler), %.2f GiB allocated, GC %.2f s (%.0f%%), %.0f%% of samples in GC, dead %d of %d
+@printf("%s: %.2f s (with the profiler), %.2f GiB allocated, GC %.2f s (%.0f%%), %.0f%% of samples in GC, dead %d of %d
 ",
-    model, online, st.time, st.bytes / 2^30, st.gctime, 100 * st.gctime / st.time, 100 * gc_share, count(==(0), allowed), length(allowed))
+    model, st.time, st.bytes / 2^30, st.gctime, 100 * st.gctime / st.time, 100 * gc_share, count(==(0), allowed), length(allowed))
 println("wrote $(prefix)_cpu.txt")
 allocs || exit()
 

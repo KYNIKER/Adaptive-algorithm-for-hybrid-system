@@ -11,7 +11,7 @@
 #   boost     dc-dc boost converter (Karamanakos)   g=0.02 dmin=0.5   dmax=4.0   R=73.0 v_min=14.5 v_max=15.5 online=true
 #             (time in µs: dmin and dmax are in µs, the period is 50 µs)
 # Common keys: g (granularity), dmin and dmax (δ⁻ and δ⁺), online, act_needs_safe_flow, exit_bad (leaving the state space
-# is bad, for waiting and for actions; true unless given), shield (modal, simple, or adaptive / simple_adaptive: one level of refinement from 2g
+# is bad, for waiting and for actions; true unless given), shield (simple by default, or simple_adaptive: one level of refinement from 2g
 # down to g), out (the png to write; by default results/<model>_<settings>.png). For example
 #
 #     julia --project=. scripts/plot_models.jl cruise_t g=0.5 v_ego=4
@@ -48,7 +48,7 @@ function parse_args(args)
         opts = copy(DEFAULTS[model])
         haskey(opts, "act_needs_safe_flow") || (opts["act_needs_safe_flow"] = "true")
         haskey(opts, "exit_bad") || (opts["exit_bad"] = "true")
-        haskey(opts, "shield") || (opts["shield"] = "modal")
+        haskey(opts, "shield") || (opts["shield"] = "simple")
         for a in args[2:end]
             k, v = split(a, "="; limit=2)
             opts[k] = v
@@ -58,61 +58,61 @@ function parse_args(args)
         models = []
         opts = []
         ball_configs = [
-            Dict("g" => "0.02", "dmin" => "0.001", "dmax" => "0.032", "online" => "true", "exit_bad" => "false", "shield" => "modal"),
-            Dict("g" => "0.01", "dmin" => "0.001", "dmax" => "0.032", "online" => "true", "exit_bad" => "false", "shield" => "modal"),
-            Dict("g" => "0.02", "dmin" => "0.001", "dmax" => "0.032", "online" => "false", "exit_bad" => "false", "shield" => "modal"),
-            Dict("g" => "0.01", "dmin" => "0.001", "dmax" => "0.032", "online" => "false", "exit_bad" => "false", "shield" => "modal"),
-            Dict("g" => "0.01", "dmin" => "0.001", "dmax" => "0.032", "online" => "true", "exit_bad" => "false", "shield" => "adaptive"),
-            Dict("g" => "0.01", "dmin" => "0.001", "dmax" => "0.032", "online" => "false", "exit_bad" => "false", "shield" => "adaptive")
+            Dict("g" => "0.02", "dmin" => "0.001", "dmax" => "0.032", "online" => "true", "exit_bad" => "false", "shield" => "simple"),
+            Dict("g" => "0.01", "dmin" => "0.001", "dmax" => "0.032", "online" => "true", "exit_bad" => "false", "shield" => "simple"),
+            Dict("g" => "0.02", "dmin" => "0.001", "dmax" => "0.032", "online" => "false", "exit_bad" => "false", "shield" => "simple"),
+            Dict("g" => "0.01", "dmin" => "0.001", "dmax" => "0.032", "online" => "false", "exit_bad" => "false", "shield" => "simple"),
+            Dict("g" => "0.01", "dmin" => "0.001", "dmax" => "0.032", "online" => "true", "exit_bad" => "false", "shield" => "simple_adaptive"),
+            Dict("g" => "0.01", "dmin" => "0.001", "dmax" => "0.032", "online" => "false", "exit_bad" => "false", "shield" => "simple_adaptive")
         ]
         for bc in ball_configs
             push!(models, "ball")
             haskey(bc, "act_needs_safe_flow") || (bc["act_needs_safe_flow"] = "true")
             haskey(bc, "exit_bad") || (bc["exit_bad"] = "true")
-            haskey(bc, "shield") || (bc["shield"] = "modal")
+            haskey(bc, "shield") || (bc["shield"] = "simple")
             push!(opts, bc)
         end
 
         op_configs = [
-            Dict("g" => "0.2", "dmin" => "0.1", "dmax" => "0.2", "period" => "0.2", "online" => "true", "shield"=>"modal"),
-            Dict("g" => "0.2", "dmin" => "0.1", "dmax" => "0.2", "period" => "0.2", "online" => "false", "shield"=>"modal"),
-            Dict("g" => "0.1", "dmin" => "0.1", "dmax" => "0.2", "period" => "0.2", "online" => "true", "shield"=>"adaptive")
+            Dict("g" => "0.2", "dmin" => "0.1", "dmax" => "0.2", "period" => "0.2", "online" => "true", "shield"=>"simple"),
+            Dict("g" => "0.2", "dmin" => "0.1", "dmax" => "0.2", "period" => "0.2", "online" => "false", "shield"=>"simple"),
+            Dict("g" => "0.1", "dmin" => "0.1", "dmax" => "0.2", "period" => "0.2", "online" => "true", "shield"=>"simple_adaptive")
         ]
         for opc in op_configs
             push!(models, "oilpump")
             haskey(opc, "act_needs_safe_flow") || (opc["act_needs_safe_flow"] = "true")
             haskey(opc, "exit_bad") || (opc["exit_bad"] = "true")
-            haskey(opc, "shield") || (opc["shield"] = "modal")
+            haskey(opc, "shield") || (opc["shield"] = "simple")
             push!(opts, opc)
         end
 
         cc_configs = [
-            Dict("g" => "1.0", "dmin" => "0.125", "dmax" => "1.0", "v_ego" => "0.0", "sensor_range" => "200.0", "online" => "true", "act_needs_safe_flow" => "false", "shield"=>"modal"),
-            Dict("g" => "0.5", "dmin" => "0.125", "dmax" => "0.5", "v_ego" => "0.0", "sensor_range" => "200.0", "online" => "true", "act_needs_safe_flow" => "false", "shield"=>"modal"),
-            Dict("g" => "1.0", "dmin" => "0.125", "dmax" => "1.0", "v_ego" => "0.0", "sensor_range" => "200.0", "online" => "false", "act_needs_safe_flow" => "false", "shield"=>"modal"),
-            Dict("g" => "0.5", "dmin" => "0.125", "dmax" => "1.0", "v_ego" => "0.0", "sensor_range" => "200.0", "online" => "true", "act_needs_safe_flow" => "false", "shield"=>"adaptive")
+            Dict("g" => "1.0", "dmin" => "0.125", "dmax" => "1.0", "v_ego" => "0.0", "sensor_range" => "200.0", "online" => "true", "act_needs_safe_flow" => "false", "shield"=>"simple"),
+            Dict("g" => "0.5", "dmin" => "0.125", "dmax" => "0.5", "v_ego" => "0.0", "sensor_range" => "200.0", "online" => "true", "act_needs_safe_flow" => "false", "shield"=>"simple"),
+            Dict("g" => "1.0", "dmin" => "0.125", "dmax" => "1.0", "v_ego" => "0.0", "sensor_range" => "200.0", "online" => "false", "act_needs_safe_flow" => "false", "shield"=>"simple"),
+            Dict("g" => "0.5", "dmin" => "0.125", "dmax" => "1.0", "v_ego" => "0.0", "sensor_range" => "200.0", "online" => "true", "act_needs_safe_flow" => "false", "shield"=>"simple_adaptive")
         ]
 
         for ccc in cc_configs
             push!(models, "cruise_t")
             haskey(ccc, "act_needs_safe_flow") || (ccc["act_needs_safe_flow"] = "true")
             haskey(ccc, "exit_bad") || (ccc["exit_bad"] = "true")
-            haskey(ccc, "shield") || (ccc["shield"] = "modal")
+            haskey(ccc, "shield") || (ccc["shield"] = "simple")
             push!(opts, ccc)
         end
 
         boost_configs = [
-            Dict("g" => "0.02", "dmin" => "0.5", "dmax" => "4.0", "R" => "73.0", "v_min" => "14.5", "v_max" => "15.5", "online" => "true", "shield"=>"modal"),
-            Dict("g" => "0.02", "dmin" => "0.5", "dmax" => "4.0", "R" => "73.0", "v_min" => "14.5", "v_max" => "15.5", "online" => "false", "shield"=>"modal"),
-            Dict("g" => "0.01", "dmin" => "0.5", "dmax" => "4.0", "R" => "73.0", "v_min" => "14.5", "v_max" => "15.5", "online" => "true", "shield"=>"modal"),
-            Dict("g" => "0.01", "dmin" => "0.5", "dmax" => "4.0", "R" => "73.0", "v_min" => "14.5", "v_max" => "15.5", "online" => "true", "shield"=>"adaptive")
+            Dict("g" => "0.02", "dmin" => "0.5", "dmax" => "4.0", "R" => "73.0", "v_min" => "14.5", "v_max" => "15.5", "online" => "true", "shield"=>"simple"),
+            Dict("g" => "0.02", "dmin" => "0.5", "dmax" => "4.0", "R" => "73.0", "v_min" => "14.5", "v_max" => "15.5", "online" => "false", "shield"=>"simple"),
+            Dict("g" => "0.01", "dmin" => "0.5", "dmax" => "4.0", "R" => "73.0", "v_min" => "14.5", "v_max" => "15.5", "online" => "true", "shield"=>"simple"),
+            Dict("g" => "0.01", "dmin" => "0.5", "dmax" => "4.0", "R" => "73.0", "v_min" => "14.5", "v_max" => "15.5", "online" => "true", "shield"=>"simple_adaptive")
         ]
 
         for boostc in boost_configs
             push!(models, "boost")
             haskey(boostc, "act_needs_safe_flow") || (boostc["act_needs_safe_flow"] = "true")
             haskey(boostc, "exit_bad") || (boostc["exit_bad"] = "true")
-            haskey(boostc, "shield") || (boostc["shield"] = "modal")
+            haskey(boostc, "shield") || (boostc["shield"] = "simple")
             push!(opts, boostc)
         end
         return models, opts
@@ -178,11 +178,10 @@ function synthesize(model, opts; verbose::Bool=true)
     msys = sys isa EuclideanHybridSystem ? ModalHybridSystem(sys) : sys
     kw = (; online=flag("online"), act_needs_safe_flow=flag("act_needs_safe_flow"), exit_bad_for_flow=flag("exit_bad"), exit_bad_for_actions=flag("exit_bad"), verbose)
     shield = opts["shield"]
-    res = shield == "modal" ? ReACTed_reachable_cell_modal(msys, p, g, δ⁻, δ⁺; kw...) :
-          shield == "adaptive" ? ReACTed_reachable_cell_modal_adaptive(msys, p, 2g, 1, δ⁻, δ⁺; kw...) :
-          shield == "simple" ? ReACTed_reachable_cell_modal_simple(msys, p, g, δ⁻, δ⁺; Base.structdiff(kw, (; online=true))...) : # no online mode
-          shield == "simple_adaptive" ? ReACTed_reachable_cell_modal_simple_adaptive(msys, p, 2g, 1, δ⁻, δ⁺; Base.structdiff(kw, (; online=true))...) :
-          error("unknown shield $shield; use modal, adaptive, simple or simple_adaptive")
+    kw = Base.structdiff(kw, (; online=true)) # the shields have no online mode
+    res = shield == "simple" ? ReACTed_reachable_cell_modal_simple(msys, p, g, δ⁻, δ⁺; kw...) :
+          shield == "simple_adaptive" ? ReACTed_reachable_cell_modal_simple_adaptive(msys, p, 2g, 1, δ⁻, δ⁺; kw...) :
+          error("unknown shield $shield; use simple or simple_adaptive")
     return sys, res
 end
 

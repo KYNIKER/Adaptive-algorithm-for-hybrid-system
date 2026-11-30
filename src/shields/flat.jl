@@ -1,4 +1,4 @@
-# Building blocks shared by the shields. Each gives every cell (modal) or leaf (modal_adaptive) an Int32 id and keeps what it knows per id in flat arrays.
+# Building blocks shared by the shields: guard masks of cells and the allowed choices of ids with successor lists.
 
 child_cells(c::CartesianIndex{N}, factor::NTuple{N,Int}) where N =
     CartesianIndices(ntuple(i -> ((c[i]-1)*factor[i]+1):(c[i]*factor[i]), N))
@@ -65,179 +65,6 @@ function guard_masks(grid::Grid{N}, P) where N
 end
 
 
-# Struct for storing successors in one contigous vector. This eliminates the need for dictionary look ups, but requires more book keeping. A recomputed list is appended, which compact! removes.
-mutable struct SuccessorStore
-    pool::Vector{Int32}
-    live::Int # pool entries still referenced
-    flow_none::BitVector # the flow is bad (it hit a constraint or left the state space), so it has no successors
-    flow_start::Vector{Int}
-    flow_len::Vector{Int32}
-    act_enabled::Vector{BitVector} # per action: the id touches its guard
-    act_start::Vector{Vector{Int}}
-    act_len::Vector{Vector{Int32}}
-    # Whether waiting, or an action, with no successors is safe: everything it reaches left the state space, and leaving
-    # is allowed. Otherwise no successors is bad.
-    flow_empty_ok::Bool
-    act_empty_ok::Bool
-end
-
-SuccessorStore(n::Int, act_enabled::Vector{BitVector}) = SuccessorStore(Int32[], 0, falses(n), ones(Int, n), zeros(Int32, n),
-    act_enabled, [ones(Int, n) for _ in act_enabled], [zeros(Int32, n) for _ in act_enabled], false, false)
-
-successor_range(store::SuccessorStore, ai::Int, k::Integer) =
-    ai == 0 ? (store.flow_start[k]:(store.flow_start[k]+store.flow_len[k]-1)) : (store.act_start[ai][k]:(store.act_start[ai][k]+store.act_len[ai][k]-1))
-
-function set_successors!(store::SuccessorStore, ai::Int, id::Integer, succ::AbstractVector{Int32})
-    start, len = ai == 0 ? (store.flow_start, store.flow_len) : (store.act_start[ai], store.act_len[ai])
-    store.live += length(succ) - len[id]
-    start[id] = length(store.pool) + 1
-    len[id] = length(succ)
-    append!(store.pool, succ)
-end
-
-function compact!(store::SuccessorStore)
-    length(store.pool) <= 2 * store.live + 2^20 && return
-    pool = Vector{Int32}(undef, store.live)
-    i = 1
-    for (start, len) in Iterators.flatten((((store.flow_start, store.flow_len),), zip(store.act_start, store.act_len)))
-        for k in eachindex(start)
-            copyto!(pool, i, store.pool, start[k], len[k])
-            start[k] = i
-            i += len[k]
-        end
-    end
-    store.pool = pool
-end
-
-
-# Struct for storing the Shield state, that is what is the state of all cells computed. Most cell states are stored as, or vectors of, bit vectors.
-# It also stores the predecessor relation for both flow and actions, as edges split into from and next. Flow_ and act_head is used to help realize this.
-mutable struct FlatShieldState
-    dead::BitVector
-    flow_bad::BitVector
-    computed::BitVector
-    act_ok::Vector{BitVector}
-    n_ok::Vector{Int32}
-    flow_head::Vector{Int32}
-    act_head::Vector{Vector{Int32}}
-    edge_from::Vector{Int32}
-    edge_next::Vector{Int32}
-    dead_queue::Vector{Int32}
-    flow_bad_queue::Vector{Int32}
-    changed::Vector{Int32}
-    act_needs_safe_flow::Bool
-end
-
-FlatShieldState(n_acts::Int, act_needs_safe_flow::Bool) = FlatShieldState(BitVector(), BitVector(), BitVector(), [BitVector() for _ in 1:n_acts],
-    Int32[], Int32[], [Int32[] for _ in 1:n_acts], Int32[], Int32[], Int32[], Int32[], Int32[], act_needs_safe_flow)
-
-function reset!(s::FlatShieldState, n::Int)
-    for x in (s.dead, s.flow_bad, s.computed, s.act_ok...)
-        resize!(x, n)
-        fill!(x, false)
-    end
-    for x in (s.n_ok, s.flow_head, s.act_head...)
-        resize!(x, n)
-        fill!(x, 0)
-    end
-    foreach(empty!, (s.edge_from, s.edge_next, s.dead_queue, s.flow_bad_queue, s.changed))
-    return s
-end
-
-@inline function add_pred!(s::FlatShieldState, head::Vector{Int32}, v::Int32, k::Int32)
-    push!(s.edge_from, k)
-    push!(s.edge_next, head[v])
-    head[v] = length(s.edge_from)
-end
-
-@inline function check_dead!(s::FlatShieldState, k::Int32)
-    if !s.dead[k] && s.computed[k] && s.flow_bad[k] && s.n_ok[k] == 0
-        s.dead[k] = true
-        push!(s.dead_queue, k)
-        push!(s.changed, k)
-    end
-end
-
-@inline function mark_flow_bad!(s::FlatShieldState, k::Int32)
-    if !s.flow_bad[k]
-        s.flow_bad[k] = true
-        push!(s.flow_bad_queue, k)
-        push!(s.changed, k)
-        check_dead!(s, k)
-    end
-end
-
-function invalidate_actions_into!(s::FlatShieldState, v::Int32)
-    for ai in eachindex(s.act_head)
-        e = s.act_head[ai][v]
-        while e != 0
-            k = s.edge_from[e]
-            if s.act_ok[ai][k]
-                s.act_ok[ai][k] = false
-                s.n_ok[k] -= 1
-                push!(s.changed, k)
-                check_dead!(s, k)
-            end
-            e = s.edge_next[e]
-        end
-    end
-end
-
-function seed_constraint!(s::FlatShieldState, k::Int32)
-    s.dead[k] = true
-    s.flow_bad[k] = true
-    s.computed[k] = true
-end
-
-# Make the successor store and flat shield state agree. 
-function register_successors!(store::SuccessorStore, s::FlatShieldState, k::Int32)
-    pool = store.pool
-    if store.flow_none[k] || (store.flow_len[k] == 0 && !store.flow_empty_ok)
-        s.flow_bad[k] = true
-    else
-        for i in successor_range(store, 0, k)
-            v = pool[i]
-            add_pred!(s, s.flow_head, v, k)
-            s.dead[v] && (s.flow_bad[k] = true)
-        end
-    end
-    n = Int32(0)
-    for ai in eachindex(s.act_ok)
-        range = successor_range(store, ai, k)
-        (store.act_enabled[ai][k] && (!isempty(range) || store.act_empty_ok)) || continue
-        any(i -> s.dead[pool[i]] || (s.act_needs_safe_flow && s.flow_bad[pool[i]]), range) && continue
-        for i in range
-            add_pred!(s, s.act_head[ai], pool[i], k)
-        end
-        s.act_ok[ai][k] = true
-        n += Int32(1)
-    end
-    s.n_ok[k] = n
-    s.computed[k] = true
-    if s.flow_bad[k]
-        push!(s.flow_bad_queue, k)
-        push!(s.changed, k)
-    end
-    check_dead!(s, k)
-end
-
-function propagate_bad!(s::FlatShieldState)
-    while !isempty(s.dead_queue) || !isempty(s.flow_bad_queue)
-        while !isempty(s.dead_queue)
-            v = pop!(s.dead_queue)
-            e = s.flow_head[v]
-            while e != 0
-                mark_flow_bad!(s, s.edge_from[e])
-                e = s.edge_next[e]
-            end
-            invalidate_actions_into!(s, v)
-        end
-        while !isempty(s.flow_bad_queue)
-            v = pop!(s.flow_bad_queue)
-            (s.act_needs_safe_flow && !s.dead[v]) && invalidate_actions_into!(s, v)
-        end
-    end
-end
 
 # The inverse of the lists succ_off/succ_pool (list b holds succ_pool[succ_off[b]:succ_off[b+1]-1]) over the ids 1:n:
 # for id v, the lists holding it are rev_pool[rev_off[v]:rev_off[v+1]-1], in increasing order.
@@ -270,8 +97,7 @@ function to_csr(lists)
     return off, pool
 end
 
-# The allowed choices of a shield that computes every id once, as the bits of choice_bits: a lean FlatShieldState that
-# keeps only what they need. flow[id] holds the successors of waiting and acts[ai][id] those of action ai, nothing where
+# The allowed choices of a shield that computes every id once, as choice bits (see Results below). flow[id] holds the successors of waiting and acts[ai][id] those of action ai, nothing where
 # the choice is bad (for an action, or not enabled), for the computed ids. dead holds the ids dead from the start, and
 # is updated. A choice without successors is safe only where flow_empty_ok or act_empty_ok says so. An id never computed
 # allows waiting. Bad events are pushed backwards along the predecessors, each edge at most once per kind.
@@ -329,52 +155,10 @@ function allowed_choices(::Type{T}, flow::Vector{Union{Nothing,Vector{Int32}}}, 
 end
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Results. Every shield returns grid, allowed, lost, info: allowed and lost hold the choice bits of each cell (see
-# choice_bits), grid.deadCells is where nothing is allowed, and info is a NamedTuple of what only that shield has.
+# Results. Every shield returns grid, allowed, lost, info: allowed holds the choice bits of each cell (bit 0 waiting a
+# period, bit ai the action at position ai; 0 is dead), lost is nothing, and info is a NamedTuple of what only that shield has.
 
 function choice_type(n_acts::Int)
     n_acts < 64 || throw(ArgumentError("at most 63 actions fit in the allowed matrix"))
     return n_acts < 8 ? UInt8 : n_acts < 16 ? UInt16 : n_acts < 32 ? UInt32 : UInt64
-end
-
-# What k (a cell or id) allows and what it lost, as bits: bit 0 (value 1) is waiting a period, bit ai (value 2^ai) is
-# the action at position ai; nothing allowed means dead. s is any shield state with the fields dead, flow_bad, computed
-# and act_ok. A k never computed allows waiting and every action it is enabled for (it touches the guard). An action is
-# lost in an alive k that is enabled for it and acted (has successors for it), but where it is unsafe.
-# enabled(ai, k) and acted(ai, k) say whether k is enabled for and has successors for action ai. Where an action does
-# nothing, the shields set it to the waiting bit afterwards (see noop_choices! in modal.jl).
-function choice_bits(::Type{T}, s, k, enabled::E, acted::A) where {T,E,A}
-    s.dead[k] && return zero(T), zero(T)
-    allowed = one(T)
-    lost = zero(T)
-    if !s.computed[k]
-        for ai in eachindex(s.act_ok)
-            enabled(ai, k) && (allowed |= T(1) << ai)
-        end
-    else
-        s.flow_bad[k] && (allowed = zero(T))
-        for ai in eachindex(s.act_ok)
-            if s.act_ok[ai][k]
-                allowed |= T(1) << ai
-            elseif enabled(ai, k) && acted(ai, k)
-                lost |= T(1) << ai
-            end
-        end
-    end
-    return allowed, lost
-end
-
-store_acted(store::SuccessorStore) = (ai, k) -> store.act_len[ai][k] > 0
-
-function cell_choices(shape, n_acts::Int, s, enabled, acted)
-    T = choice_type(n_acts)
-    return cell_choices!(zeros(T, shape), zeros(T, shape), s, enabled, acted)
-end
-
-# Function barrier on T
-function cell_choices!(allowed::Array{T}, lost::Array{T}, s, enabled::E, acted::A) where {T,E,A}
-    for k in eachindex(allowed)
-        allowed[k], lost[k] = choice_bits(T, s, k, enabled, acted)
-    end
-    return allowed, lost
 end

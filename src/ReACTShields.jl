@@ -3,11 +3,9 @@
 
 Shield synthesis for hybrid systems on a grid, built on the ReACT reachability analysis.
 
-Shields (each returns `grid, allowed, lost, info`, see `choice_bits` in shields/flat.jl):
-  - `ReACTed_reachable_cell_modal`            : several locations and discrete modes (shields/modal.jl), offline or online
-  - `ReACTed_reachable_cell_modal_adaptive`   : the same, multi-resolution (shields/modal_adaptive.jl)
-  - `ReACTed_reachable_cell_modal_simple`     : the same method without optimizations or clock axes (shields/modal_simple.jl)
-  - `ReACTed_reachable_cell_modal_simple_adaptive` : modal_simple on leaves refined where the choices change (shields/modal_simple_adaptive.jl)
+Shields (each returns `grid, allowed, lost, info`, see allowed_choices and choice_type in shields/flat.jl):
+  - `ReACTed_reachable_cell_modal_simple`          : several locations and discrete modes, every cell once (shields/modal_simple.jl)
+  - `ReACTed_reachable_cell_modal_simple_adaptive` : the same on leaves refined where the choices change (shields/modal_simple_adaptive.jl)
 A system without discrete modes (an `EuclideanHybridSystem`, such as the bouncing ball) runs through them as
 `ModalHybridSystem(system)`.
 
@@ -26,15 +24,12 @@ using SparseArrays: sparsevec
 include("core/discretize.jl")
 include("core/utilities.jl")
 include("core/partition.jl")
-include("core/timer.jl")
 
 # Order matters: later files use the types and helpers of earlier ones.
 include("shields/guards.jl")
 include("shields/propagate.jl")
 include("shields/flat.jl")
 include("shields/modal_shared.jl")
-include("shields/modal.jl")
-include("shields/modal_adaptive.jl")
 include("shields/modal_simple.jl")
 include("shields/modal_simple_adaptive.jl")
 
@@ -43,7 +38,7 @@ include("../models/oilpump.jl")
 include("../models/cruise.jl")
 include("../models/DC_converter.jl")
 
-export ReACTed_reachable_cell_modal, ReACTed_reachable_cell_modal_adaptive, ReACTed_reachable_cell_modal_simple, ReACTed_reachable_cell_modal_simple_adaptive
+export ReACTed_reachable_cell_modal_simple, ReACTed_reachable_cell_modal_simple_adaptive
 export Grid, Edge, Action, EuclideanHybridSystem, ModalHybridSystem, ModalLocation, ModalAction
 export loadBouncingBallShielded, loadBouncingBallShieldedWithInput, loadBouncingBallNoEdges
 export loadOilPumpModal, plot_oil_pump, OILPUMP_OFF_FREE, OILPUMP_OFF_LOCKED, OILPUMP_ON_FREE, OILPUMP_ON_LOCKED, OILPUMP_PIECES

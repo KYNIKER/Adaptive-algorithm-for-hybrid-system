@@ -1,4 +1,4 @@
-# Shared by the modal shields: system types and per-axis Bounds of the states at the end of a period.
+# The system types of the modal shields, and per-axis Bounds of the states at the end of a period.
 # Cells are half-open [l, l + g); bounds are closed, an open end is moved down by open_margin.
 
 # ModalActions of one location with the same id and guard are one choice with several outcomes.
@@ -34,30 +34,9 @@ end
 
 const MODAL_TOL = 1e-9
 const Halfspaces = Tuple{Vector{Vector{Float64}},Vector{Float64}}
-const Affine = Tuple{Matrix{Float64},Vector{Float64}} # x = T x₀ + c
 const Bounds = Tuple{Vector{Float64},Vector{Float64}} # every state is in [lo, hi]
 
 open_margin(g::Float64) = 4MODAL_TOL * max(1.0, g) # exceeds the MODAL_TOL of comparisons
-
-# Bounds of T Z + c; the upper end is open where some Tᵢⱼ > 0 meets the open end of a multi-cell axis.
-function affine_bounds(grid::Grid, T::Matrix{Float64}, c::Vector{Float64}, Z)
-    mid, rad = T * LazySets.center(Z) + c, abs.(T) * vec(sum(abs, genmat(Z); dims=2)) # Z is a box: T m + c ± |T| r
-    lo, hi = mid - rad, mid + rad
-    for i in axes(T, 1)
-        any(j -> T[i, j] > 0 && grid.numCells[j] > 1, axes(T, 2)) && (hi[i] -= open_margin(grid.granularity))
-    end
-    return lo, hi
-end
-
-# Bounds of T Z + c after a whole period; axes with varying input are untracked.
-function end_bounds(ctx, dyn::Dynamics, (T, c)::Affine, Z)
-    Φ, V = dyn.Φ[ctx.steps+1], dyn.V[ctx.steps+1]
-    lo, hi = affine_bounds(ctx.grid, Φ * T, Φ * c + LazySets.center(V), Z)
-    for i in eachindex(lo)
-        iszero(view(genmat(V), i, :)) || ((lo[i], hi[i]) = (-Inf, Inf))
-    end
-    return lo, hi
-end
 
 # Bounds after x := M x + j with D′ to D′ + W′ steps left; nothing if no state can jump. Only resets and same-rate translations keep bounds.
 # The most time left needs a jump at the piece's start, which the piece before covers unless the state is in the guard at_start.
@@ -87,12 +66,6 @@ function cell_bounds(grid::Grid{D}, (lo, hi)::Bounds) where D
     index(x, i) = floor(Int, clamp((x - grid.lower[i]) / grid.granularity + MODAL_TOL, -1, grid.numCells[i])) + 1
     keep_lo = ntuple(i -> index(lo[i], i), D)
     return keep_lo, ntuple(i -> max(index(hi[i], i), keep_lo[i]), D)
-end
-
-# Whether the box meets the guard: exact for a separating halfspace, else isdisjoint (touching counts).
-function box_meets((lo, hi)::Bounds, guard::Halfspaces)
-    any(((a, b),) -> sum(a[i] * (a[i] > 0 ? lo[i] : hi[i]) for i in eachindex(a)) > b + MODAL_TOL, zip(guard...)) && return false
-    return !isdisjoint(Hyperrectangle(low=lo, high=max.(lo, hi)), HPolyhedron([LazySets.HalfSpace(a, b) for (a, b) in zip(guard...)]))
 end
 
 # Whether the interior of the box [lo, hi] overlaps the region.

@@ -1,4 +1,4 @@
-# modal.jl reduced to its method: all axes alike, every cell computed once, bad events pushed back (flat.jl).
+# The modal shield: all axes alike, every cell computed once, bad events pushed back (allowed_choices in flat.jl).
 # Successors are the touching_cells of each end set, within its Bounds (modal_shared.jl).
 
 const EndMap = Tuple{Matrix{Float64},Vector{Float64},Matrix{Float64},Vector{Float64},BitVector} # T′, c′, |T′|, open margins, untracked: a box centered at m with radius r ends in [T′m + c′ - |T′|r, T′m + c′ + |T′|r - margin]
@@ -224,7 +224,7 @@ function box_successors(ctx::SimpleContext{D}, cells::CartesianIndices{D}, locs:
     return waiting, acts
 end
 
-# Offline shield like ReACTed_reachable_cell_modal; returns grid, allowed, nothing (no lost), (; ctx).
+# The shield for a ModalHybridSystem; returns grid, allowed, nothing (no lost), (; ctx).
 function ReACTed_reachable_cell_modal_simple(system::ModalHybridSystem, p, granularity, δ⁻::Float64, δ⁺::Float64,
     alg::ReachabilityAnalysis.Exponentiation.AbstractExpAlg=ReachabilityAnalysis.Exponentiation.BaseExp, maxOrder::Int=5, reduceOrder::Int=5;
     act_needs_safe_flow::Bool=true, exit_bad_for_flow::Bool=true, exit_bad_for_actions::Bool=true, max_depth::Int=16, fast_block::Int=4, verbose::Bool=true)

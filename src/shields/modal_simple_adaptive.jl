@@ -1,4 +1,4 @@
-# modal_simple on leaves: aligned boxes of finest cells, split where the allowed choices change (as modal_adaptive.jl).
+# modal_simple on leaves: aligned boxes of finest cells, split where they lost a choice and border other choices.
 # A leaf's successors are finest cells within its parent's: the parent over-approximates the leaf, so refining only allows more.
 
 # own within outer, per choice: outer over-approximates own, and stands in where own is bad.

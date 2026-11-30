@@ -79,7 +79,7 @@ function SimpleContext(system::ModalHybridSystem, p::Float64, g::Float64, δ⁻,
         action_ids, may_act, must_act, CoverCache{D}(), exit_bad_for_flow, exit_bad_for_actions)
 end
 
-# Blocks of b cells per axis whose whole-period flowpipe touches none of sets mark their cells fast; b = 0 marks none.
+# Blocks of b cells per axis, covering the grid, whose whole-period flowpipe touches none of sets mark their cells fast; b = 0 marks none.
 function fast_cells(grid::Grid{D}, dyn::Dynamics, U, sets, half, steps, δ⁻, δ⁺, b) where D
     fast = falses(cellshape(grid))
     b > 0 || return fast
@@ -87,8 +87,8 @@ function fast_cells(grid::Grid{D}, dyn::Dynamics, U, sets, half, steps, δ⁻, �
     bs = min.(b, n)
     r = [n[i] == 1 ? half[i] : bs[i] * grid.granularity / 2 for i in 1:D]
     cd = period_discretization(dyn, U, Matrix{Float64}(genmat(remove_zero_generators(Zonotope(zeros(D), diagm(r))))), δ⁻, δ⁺)
-    for k in CartesianIndices(fld.(n, bs))
-        first = (Tuple(k) .- 1) .* bs
+    for k in CartesianIndices(cld.(n, bs))
+        first = min.((Tuple(k) .- 1) .* bs, n .- bs) # the last block per axis ends at the grid edge, overlapping its neighbor
         center = grid.lower .+ first .* grid.granularity .+ r
         first_touch(dyn, discretize_cell!(cd, center), sets, steps, δ⁻, δ⁺) == steps || continue
         fast[CartesianIndices(ntuple(i -> first[i] .+ (1:bs[i]), D))] .= true

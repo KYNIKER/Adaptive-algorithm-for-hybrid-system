@@ -190,6 +190,27 @@ function ReACT_discretize_combine_with_offsets(X0c::Zonotope{N,Vector{N},Matrix{
     return discritezationDict, size(c_bloat, 2)
 end
 
+# The decomposed construction (as CellDiscretization) of one zonotope, merging parallel generators per level into an over-approximation.
+function decomposed_discretization(X::Zonotope, δ⁻::Float64, δ⁺::Float64, A, P2A_abs, phiDict, U, inputDict)
+    n, c, G, AA, Φ, Uc = length(X.center), X.center, genmat(X), A * A, phiDict[δ⁻], inputDict[0].center
+    bloat = vec(sum(abs, genmat(inputDict[-1]); dims=2)) .+ P2A_abs * (vec(sum(abs, AA * G; dims=2)) .+ abs.(AA * c))
+    columns(M) = Vector{Float64}[M[:, j] for j in axes(M, 2)]
+    cols = vcat(Vector{Float64}[bloat[i] .* (1:n .== i) for i in 1:n], [(c .- Φ * c .- Uc) ./ 2], columns((G .+ Φ * G) ./ 2), columns((G .- Φ * G) ./ 2), columns(genmat(U) .* δ⁻))
+    c = (c .+ Φ * c .+ Uc) ./ 2
+    disc, d = Dict{Float64,Zonotope{Float64,Vector{Float64},Matrix{Float64}}}(), δ⁻
+    while true
+        box = zeros(n)
+        cols = merge_parallel(cols; box)
+        append!(cols, [box[i] .* (1:n .== i) for i in 1:n if box[i] > 0])
+        disc[d] = Zonotope(c, isempty(cols) ? zeros(n, 0) : reduce(hcat, cols))
+        d < δ⁺ || return disc
+        Φ, u = phiDict[d], inputDict[d]
+        cols = vcat(Vector{Float64}[(g .+ Φ * g) ./ 2 for g in cols], Vector{Float64}[(g .- Φ * g) ./ 2 for g in cols], [(c .- Φ * c .- u.center) ./ 2], columns(genmat(u)))
+        c = (c .+ Φ * c .+ u.center) ./ 2
+        d *= 2
+    end
+end
+
 # The discretization of a cell zonotope Z at every level δ⁻, 2δ⁻, ..., δ⁺, for any centre Xc: the same sets as newReACTDiscretizePlus on Z translated to Xc, without its order reduction. 
 struct CellDiscretization{N}
     dict::Dict{Float64,Zonotope{Float64,Vector{Float64},Matrix{Float64}}}
@@ -206,19 +227,33 @@ end
 # (1 + |α|) g, so the zonotope is the same. Parallel means equal up to rounding: what is left of one after taking out its
 # part along the other is at most PARALLEL_TOL of its length. Zero generators are dropped.
 const PARALLEL_TOL = 1e-12
-function merge_parallel(vs::AbstractVector{<:AbstractArray{Float64}})
-    reps, units, scales = eltype(vs)[], Vector{Float64}[], Float64[]
+function merge_parallel(vs::AbstractVector{<:AbstractArray{Float64}}; tol::Float64=PARALLEL_TOL, box::Union{Nothing,Vector{Float64}}=nothing)
+    reps, units, norms, scales, keys = eltype(vs)[], Vector{Float64}[], Float64[], Float64[], Int[]
     for v in vs
         x = vec(v)
         nx = norm(x)
         nx == 0 && continue
-        i = findfirst(u -> norm(x - dot(u, x) * u) <= PARALLEL_TOL * nx, units)
-        if i === nothing
-            push!(reps, v)
-            push!(units, x / nx)
-            push!(scales, 1.0)
-        else
-            scales[i] += nx / norm(reps[i]) # |α|
+        k = 1 # parallel vectors share the index of their largest entry, so only those are compared
+        @inbounds for i in eachindex(x)
+            abs(x[i]) > abs(x[k]) && (k = i)
+        end
+        j = 0
+        for (r, u) in enumerate(units)
+            keys[r] == k || continue
+            d, e = dot(u, x), 0.0
+            @inbounds for i in eachindex(x)
+                e += (x[i] - d * u[i])^2
+            end
+            sqrt(e) <= tol * nx && (j = r; break)
+        end
+        if j == 0
+            push!(reps, v); push!(units, x / nx); push!(norms, nx); push!(scales, 1.0); push!(keys, k)
+        elseif box === nothing
+            scales[j] += nx / norms[j] # |α|
+        else # x = β rep + residual, so [-1, 1] x ⊆ [-1, 1] |β| rep ⊕ box(|residual|): a true over-approximation
+            d = dot(units[j], x)
+            scales[j] += abs(d) / norms[j]
+            box .+= abs.(x .- d .* units[j])
         end
     end
     return [s * r for (r, s) in zip(reps, scales)]

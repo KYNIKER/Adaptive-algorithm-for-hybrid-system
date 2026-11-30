@@ -113,12 +113,12 @@ starting(ctx::SimpleContext, c::CartesianIndex, layer::Int) = filter(li -> ctx.l
 can_act(ctx::SimpleContext, c::CartesianIndex, layer::Int, ai::Int) = any(li -> ctx.may_act[li][ai][c], starting(ctx, c, layer))
 flowed(dyn::Dynamics, X, k::Int) = minkowski_sum(linear_map(dyn.Φ[k+1], X), dyn.V[k+1])
 
-# Built on a shape's second use; one cache per depth, as discretize_cell! overwrites what a caller still reads.
+# The decomposed construction, cached from a shape's second use; one cache per depth, as discretize_cell! overwrites what a caller still reads.
 function discretize(ctx::SimpleContext, li::Int, X, depth::Int, δ⁺::Float64)
-    dyn, cache, key = ctx.locations[li].dynamics, ctx.locations[li].discs[depth+1], (genmat(X), δ⁺)
+    dyn, U, cache, key = ctx.locations[li].dynamics, ctx.system.locations[li].U, ctx.locations[li].discs[depth+1], (genmat(X), δ⁺)
     cd = get(cache, key, false)
-    cd === false && (cache[key] = nothing; return newReACTDiscretizePlus(X, ctx.δ⁻, δ⁺, dyn.A, dyn.P2A_abs, dyn.step_Φ, dyn.step_input, ctx.alg, ctx.maxOrder, ctx.reduceOrder))
-    cd === nothing && (cd = cache[key] = period_discretization(dyn, ctx.system.locations[li].U, key[1], ctx.δ⁻, δ⁺))
+    cd === false && (cache[key] = nothing; return decomposed_discretization(X, ctx.δ⁻, δ⁺, dyn.A, dyn.P2A_abs, dyn.step_Φ, U, dyn.step_input)) # first use: no build
+    cd === nothing && (cd = cache[key] = period_discretization(dyn, U, key[1], ctx.δ⁻, δ⁺))
     return discretize_cell!(cd, LazySets.center(X))
 end
 

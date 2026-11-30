@@ -23,7 +23,7 @@ function simple_adaptive_shield(ctx::SimpleContext{D}, L::Int, act_needs_safe_fl
     end
 
     level, corner, layer_of, parent = Int[], CartesianIndex{D}[], Int[], Int[]
-    active, computed = BitVector(), BitVector()
+    active, computed, inert = BitVector(), BitVector(), BitVector() # inert: no location starts there, or all its cells touch an unsafe set
     flow, acts, enabled = Union{Nothing,Vector{Int32}}[], [Union{Nothing,Vector{Int32}}[] for _ in 1:n_acts], [BitVector() for _ in 1:n_acts]
     leaf_of = zeros(Int32, nc..., nl)
     factor(l) = ntuple(i -> nc[i] == 1 ? 1 : 2^(L - l), D) # axes of one cell are never split
@@ -37,6 +37,7 @@ function simple_adaptive_shield(ctx::SimpleContext{D}, L::Int, act_needs_safe_fl
         locs = starting(ctx, b, layer)
         foreach(ai -> push!(enabled[ai], any(li -> any(x -> ctx.may_act[li][ai][x], b), locs)), 1:n_acts)
         push!(computed, !isempty(locs) && !any(x -> unsafe[x, layer], b))
+        push!(inert, isempty(locs) || all(x -> unsafe[x, layer], b)) # so are its children: a split cannot help
         w, a = computed[id] ? box_successors(ctx, b, locs) : (nothing, fill(nothing, n_acts))
         if computed[id] && par != 0
             w = inside(w, flow[par])
@@ -66,7 +67,7 @@ function simple_adaptive_shield(ctx::SimpleContext{D}, L::Int, act_needs_safe_fl
     # Split the leaves that lost a choice and border a leaf with other choices, grown by 2^round rings of leaves that lost a
     # choice: splitting revives leaves next to the boundary, so it moves outward, and the growing rings follow it in few rounds.
     everything(id) = reduce(|, (one(T) << ai for ai in 1:n_acts if enabled[ai][id]); init=one(T))
-    imperfect(id) = active[id] && level[id] < L && bits[id] != everything(id)
+    imperfect(id) = active[id] && level[id] < L && !inert[id] && bits[id] != everything(id)
     neighbourhood = CartesianIndices(ntuple(_ -> -1:1, D))
     neighbours(id) = let b = box(id), layer = layer_of[id]
         unique!(Int[leaf_of[y, layer] for x in b for o in neighbourhood for y in (x + o,) if checkbounds(Bool, leaf_of, y, layer) && !(y in b)])

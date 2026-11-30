@@ -49,3 +49,29 @@ Run on 2026-11-30. The setup:
 | boost | 0.51 s | 0.43 s (1.2×) | equal | 2 |
 
 In every case the fine grid's choices are a subset of the adaptive ones.
+
+## Second round: three new selection rules, three filters for leaves that cannot benefit
+
+Run on 2026-11-30 on top of `grow` (commit 5aa9c52), with the same setup.
+
+| Method | Idea | Result |
+|---|---|---|
+| `adaptive_r` | the radius follows how deep last round's splits still helped: double it, or shrink to that depth | oil pump 5.8 s against 6.1 s; worse on the ball (9 rounds) |
+| `gain_seeded` | rings start only where splitting helped last round | no gain once fixed (see 1 and 2) |
+| `component` | split the whole connected group of imperfect leaves at the boundary in one round | like `lost`: slow on cruise and boost |
+| `hopeless` (filter) | skip a leaf whose every lost choice reaches only bad leaves that cannot improve themselves | only postpones splits: more rounds |
+| `evidence` (filter) | skip leaves next to a split that gained nothing, with the same choices as its parent | only postpones splits: more rounds |
+| **`inert` (filter, kept)** | skip leaves where no location starts or whose cells all touch an unsafe set; their children are the same | fewer splits (oil pump 174k fine leaves instead of 252k); oil pump 6% faster, the others unchanged |
+
+Flawed assumptions found and fixed:
+1. **"A split that gained nothing means nothing near it will gain."** Gains can appear only after other regions improve
+   through the fixpoint. `gain_seeded` and `evidence` stopped too early: +72,219 dead cells on the ball and +132 on oil pump.
+   Heuristic filters may only postpone a split, never end the refinement.
+2. **"Every boundary leaf found in a round is split that round."** The incremental `to_check` relies on it, so leaves a
+   filter postponed were never checked again. Postponed boundary leaves have to be carried over to the next round.
+3. **"A skipped leaf stays out of the way."** A leaf that cannot benefit stays on the boundary, so it seeded a growing ring
+   every round (boost went from 2 to 9 rounds). A certain criterion belongs in `imperfect`, not in a filter applied after the
+   rings.
+
+With 1 and 2 fixed, every method is as permissive as `modal_simple` on the finest grid. None of the heuristic ones beats
+`grow`, because postponing a split costs a round. Only the certain criterion, `inert`, pays off, and it is now part of `grow`.

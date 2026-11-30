@@ -15,8 +15,8 @@ digest(a) = bytes2hex(sha1(reinterpret(UInt8, vec(a))))[1:12]
         msys = ModalHybridSystem(sys)
         g, δ⁻, δ⁺ = 0.02, 0.001, 0.032
         outside = [.!ReACTShields.guard_masks(Grid(sys.statespace, g), act.guard)[1] for act in sys.Act]
-        # The same dead counts as the Euclidean shields removed on 2026-11-20 (the legacy modal shield had 9 less, kept alive by its blocks).
-        for (exits, dead, sha) in ((true, 732669, "06cf1a99cab3"), (false, 231284, "380d84571330"))
+        # Outward tolerances (2026-11-30) cost about 2900 cells; before, the dead counts were those of the removed Euclidean shields (732669, 231284).
+        for (exits, dead, sha) in ((true, 735581, "b3e1e019f013"), (false, 234191, "9ecbe415f98a"))
             @testset "leaving the state space bad: $exits" begin
                 allowed = ReACTed_reachable_cell_modal_simple(msys, p, g, δ⁻, δ⁺; exit_bad_for_flow=exits, exit_bad_for_actions=exits, verbose=false)[2]
                 @test size(allowed) == (1500, 750, 1)
@@ -30,8 +30,8 @@ digest(a) = bytes2hex(sha1(reinterpret(UInt8, vec(a))))[1:12]
         @testset "adaptive, granularity 0.04 to 0.02, leaving allowed" begin
             run(rounds=typemax(Int)) = ReACTed_reachable_cell_modal_simple_adaptive(msys, p, 2g, 1, δ⁻, δ⁺; max_rounds=rounds, exit_bad_for_flow=false, exit_bad_for_actions=false, verbose=false)[2]
             allowed = run()
-            @test count(==(0), allowed) == 523210
-            @test digest(allowed) == "69bd362e1f01" # as the legacy modal_adaptive
+            @test count(==(0), allowed) == 523264
+            @test digest(allowed) == "61a84db6e748"
             coarse = run(0)
             @test all(allowed .& coarse .== coarse) # refining only allows more
         end
@@ -86,10 +86,11 @@ digest(a) = bytes2hex(sha1(reinterpret(UInt8, vec(a))))[1:12]
         reset = two(1.0, ge(3.0), zeros(1, 1), [0.0], 1.0)
         @test (2, 2) in succ(reset, 4)
         @test succ(reset, 3) == Set([(1, 2), (2, 2), (4, 1)])
-        # x' = 0, x >= 3 jumps to location 2. The border state 3 is not in [2, 3), so that cell never jumps.
+        # x' = 0, x >= 3 jumps to location 2. The border state 3 is not in [2, 3), so that cell never jumps. [3, 4) lies on the
+        # guard's border, and a set is entirely inside only by MODAL_TOL (outward), so its states are also kept in location 1.
         still = two(0.0, ge(3.0), ones(1, 1), [0.0], 0.0)
         @test succ(still, 3) == Set([(3, 1)])
-        @test succ(still, 4) == Set([(4, 2)])
+        @test succ(still, 4) == Set([(4, 1), (4, 2)])
         # x' = 1, x >= 6 wraps x back by 6: a cell moves by exactly one cell, with no drift into its neighbours.
         wrap = ModalHybridSystem(space, none, [ModalLocation(1, nothing, zeros(1, 1), rate(1.0), [Edge(1, ge(6.0), ones(1, 1), [-6.0])], ModalAction[])])
         @test succ(wrap, 5) == Set([(6, 1)])
@@ -117,13 +118,13 @@ digest(a) = bytes2hex(sha1(reinterpret(UInt8, vec(a))))[1:12]
     @testset "modal simple: the ball" begin
         sys = ModalHybridSystem(loadBouncingBallShieldedWithInput()[1])
         allowed = ReACTed_reachable_cell_modal_simple(sys, 0.1, 0.03, 0.001, 0.032; exit_bad_for_flow=false, exit_bad_for_actions=false, verbose=false)[2]
-        @test digest(allowed) == "2dd65db3c6ab"
+        @test digest(allowed) == "995eb9e1bcc5"
     end
 
     @testset "modal simple: reference results, with and without fast cells" begin
-        # Pinned on 2026-11-30 (after optimizations #1-#22). Fast cells only skip work, so fast_block = 0 gives the same.
-        cases = (("cruise_t, range 50", (loadCruiseControlModal_t(; sensor_range=50.0)..., 1.0, 0.25, 1.0), (; act_needs_safe_flow=false), 18992, "d43b7403bc19"),
-            ("oil pump 0.2", (loadOilPumpModal(; period=0.2)..., 0.2, 0.1, 0.2), (;), 57535, "70c911a69fcf"),
+        # Pinned on 2026-11-30 (outward tolerances). Fast cells only skip work, so fast_block = 0 gives the same.
+        cases = (("cruise_t, range 50", (loadCruiseControlModal_t(; sensor_range=50.0)..., 1.0, 0.25, 1.0), (; act_needs_safe_flow=false), 18992, "f2802f909b8f"),
+            ("oil pump 0.2", (loadOilPumpModal(; period=0.2)..., 0.2, 0.1, 0.2), (;), 57564, "656d47323567"),
             ("boost", (loadBoostConverterKaramanakos()..., 0.04, 0.5, 8.0), (;), 37713, "252f6ade489e"))
         for (name, args, kw, dead, sha) in cases
             @testset "$name" begin
@@ -140,7 +141,7 @@ digest(a) = bytes2hex(sha1(reinterpret(UInt8, vec(a))))[1:12]
         kw = (; act_needs_safe_flow=false, verbose=false)
         @test ReACTed_reachable_cell_modal_simple_adaptive(sys, p, 1.0, 0, 0.25, 1.0; kw...)[2] == ReACTed_reachable_cell_modal_simple(sys, p, 1.0, 0.25, 1.0; kw...)[2]
         # Reference results, one level from 2g (pinned on 2026-11-30): cruise reaches modal_simple's result exactly.
-        @test digest(ReACTed_reachable_cell_modal_simple_adaptive(sys, p, 2.0, 1, 0.25, 1.0; kw...)[2]) == "d43b7403bc19"
+        @test digest(ReACTed_reachable_cell_modal_simple_adaptive(sys, p, 2.0, 1, 0.25, 1.0; kw...)[2]) == "f2802f909b8f"
         bsys, bp = loadBoostConverterKaramanakos()
         boost = ReACTed_reachable_cell_modal_simple_adaptive(bsys, bp, 0.08, 1, 0.5, 8.0; verbose=false)[2]
         @test (count(==(0), boost), digest(boost)) == (39446, "8dff501581bd")

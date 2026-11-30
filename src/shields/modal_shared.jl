@@ -32,7 +32,6 @@ function ModalHybridSystem(system::EuclideanHybridSystem)
     return ModalHybridSystem(system.statespace, system.globalConstraints, [location])
 end
 
-const MODAL_TOL = 1e-9
 const Halfspaces = Tuple{Vector{Vector{Float64}},Vector{Float64}}
 const Bounds = Tuple{Vector{Float64},Vector{Float64}} # every state is in [lo, hi]
 
@@ -68,7 +67,7 @@ function cell_bounds(grid::Grid{D}, (lo, hi)::Bounds) where D
     return keep_lo, ntuple(i -> max(index(hi[i], i), keep_lo[i]), D)
 end
 
-# Whether the interior of the box [lo, hi] overlaps the region.
+# Whether the box [lo, hi) overlaps the region, with regions half-open like cells: a face on a cell border belongs to the cell above.
 function box_overlaps_region(region, lo, hi)
     region === nothing && return true
     return all(((a, b),) -> sum(a[i] * (a[i] > 0 ? lo[i] : hi[i]) for i in eachindex(a)) < b - MODAL_TOL, zip(region...))

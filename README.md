@@ -23,6 +23,13 @@ A system without discrete modes, such as the bouncing ball (an `EuclideanHybridS
 `ModalHybridSystem(system)`. Leaving the state space is bad unless `exit_bad_for_flow` or `exit_bad_for_actions` is false.
 It is checked at the end of each period, so a state that leaves and comes
 back within a period is not caught: whatever must never happen belongs in the unsafe sets.
+The shield is sound up to floating-point rounding within MODAL_TOL = 1e-9, which can be changed as fit.
+Cells are assumed to be half-open by flooring, giving states unique containment in cells.
+
+Cells are half-open, `[l, l + g)` per axis, as a floor lookup sees them; regions of locations are read the same way. 
+Floating point is governed by one tolerance, `MODAL_TOL = 1e-9` (src/core/partition.jl): decisions about sets use it outward (a point within it of a guard or unsafe set is in that set, a set is entirely inside only by it), 
+and at cell borders and state-space faces it snaps a value onto the border, where the half-open cells decide. 
+The shields are sound up to rounding within that tolerance.
 
 Every shield returns `grid, allowed, lost, info`. `allowed` holds a bit per choice for each cell: bit 0 is waiting a
 period, bit `i` the `i`-th action. A cell where nothing is allowed is dead. See `allowed_choices` in src/shields/flat.jl.
@@ -39,10 +46,6 @@ julia scripts/setup.jl                       # once, installs the packages
 julia --project=. test/runtests.jl           # about a minute
 julia --project=. reachability/testsuite.jl  # the reachability benchmarks, writes results/
 ```
-
-`scripts/shield_sandbox.jl` loads the module and the models and runs a shield. It uses JLD2 to cache grids: set
-`fresh_grid = true` the first time to compute the grid that is later loaded. With Revise, `includet` instead of
-`include` picks up edits to src/ without restarting Julia.
 
 The reachability side is not a module: `reachability/ReACTed.jl` and `reachability/ReACTedReachability.jl` define
 helpers with the same names, and the benchmarks rely on including both in order.

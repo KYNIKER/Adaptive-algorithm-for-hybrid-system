@@ -61,10 +61,11 @@ end
 # True if a guard has the halfspace -a ⋅ x <= -b, so it borders the state-space face a ⋅ x <= b.
 bordered_by(guards, a, b; atol) = any(((v, w),) -> any(i -> isapprox(v[i], -a; atol) && isapprox(w[i], -b; atol), eachindex(v)), guards)
 
-# Over-approximates the part of Z in the polyhedron with one strip intersection per halfspace that cuts it.
+# Over-approximates the part of Z in the polyhedron, widened outward by MODAL_TOL, with one strip intersection per halfspace that cuts it.
 function clip_to_polyhedron(Z, polyhedron)
     res = Z
     for (a, b) in zip(polyhedron...)
+        b += MODAL_TOL
         if ρ(a, res) > b
             lo = -ρ(-a, res)
             lo > b && return nothing

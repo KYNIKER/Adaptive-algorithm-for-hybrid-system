@@ -286,8 +286,10 @@ function CellDiscretization(Z::Zonotope, reach, ::Val{N}) where N
     while true
         # A zero map gives a zero generator for every centre, and parallel maps parallel generators: both stay so in the
         # generators made from them, so merging here also saves the work of the levels above.
-        cols = merge_parallel(cols)
-        shared_cols = merge_parallel(collect(eachcol(shared[d])))
+        cols = merge_parallel(cols; tol=0.0) # only exactly parallel maps: a residual would depend on the centre
+        box = zeros(n)
+        shared_cols = merge_parallel(collect(eachcol(shared[d])); box) # outward: residuals go into a box
+        append!(shared_cols, [box[i] .* (1:n .== i) for i in 1:n if box[i] > 0])
         S = isempty(shared_cols) ? zeros(n, 0) : reduce(hcat, shared_cols)
         dict[d] = Zonotope(zeros(n), hcat(zeros(n, length(cols)), S))
         push!(sets, dict[d])

@@ -54,14 +54,18 @@ function hyperrectangle_to_HPolyhedron(hyperrectangle)
     return HPolyhedron(hs)
 end
 
+# The one tolerance of the shields. Claims about sets use it outward (a point within it of a set is in the set, a set is
+# inside only by it), so they only include more. At cell borders it snaps a value onto the border, and the half-open
+# cells [l, l + g) decide: outward there would add a neighbour every period (drift).
+const MODAL_TOL = 1e-9
+
 # The cells on axis i whose closed box meets [lo, hi], as first:last index. A bound on a grid line meets the cells on
-# both sides of it, and CELL_BOUND_TOL (in cells) keeps a bound that rounding put just beside a grid line from losing
+# both sides of it, and MODAL_TOL (in cells) keeps a bound that rounding put just beside a grid line from losing
 # the cell past it. The cells' membership tests then decide among these candidates.
-const CELL_BOUND_TOL = 1e-9
 @inline function cell_range(grid::Grid, i::Int, lo::Real, hi::Real)
     x_lo = (clamp(lo, grid.lower[i], grid.upper[i]) - grid.lower[i]) / grid.granularity
     x_hi = (clamp(hi, grid.lower[i], grid.upper[i]) - grid.lower[i]) / grid.granularity
-    return max(ceil(Int, x_lo-CELL_BOUND_TOL), 1):min(floor(Int, x_hi+CELL_BOUND_TOL)+1, grid.numCells[i])
+    return max(ceil(Int, x_lo-MODAL_TOL), 1):min(floor(Int, x_hi+MODAL_TOL)+1, grid.numCells[i])
 end
 
 # TODO - Determine whether this can be speed up by specializing from using isdisjoint.
@@ -144,7 +148,7 @@ struct ConstantZonotopeCover{N}
     tol::Float64
 end
 
-function ConstantZonotopeCover(Z::Zonotope, ::Val{N}; tol::Float64=1e-7) where N
+function ConstantZonotopeCover(Z::Zonotope, ::Val{N}; tol::Float64=MODAL_TOL) where N
     G = genmat(Z)
     facets = constraints_list(Zonotope(zeros(N), G))
     normals = Matrix{Float64}(undef, N, length(facets))
@@ -162,7 +166,7 @@ end
 # pair of facets +-n' y <= sum_j |n' g_j|. A generator parallel to an earlier one only gives facets with the normal of
 # a facet that comes earlier (or none), so normals come from the first generator of each direction only, while every
 # offset still sums over all generators.
-function ConstantZonotopeCover(G::AbstractMatrix{Float64}, radius::NTuple{N,Float64}, ::Val{N}; tol::Float64=1e-7) where N
+function ConstantZonotopeCover(G::AbstractMatrix{Float64}, radius::NTuple{N,Float64}, ::Val{N}; tol::Float64=MODAL_TOL) where N
     m = size(G, 2)
     reps = Int[]
     for j in 1:m

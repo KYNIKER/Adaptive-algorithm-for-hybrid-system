@@ -17,9 +17,8 @@ function CellHalfSpaces(P, ::Val{N}) where N
         Matrix{Float64}(reduce(vcat, (Vector{Float64}(h.a)' for h in cs))), Float64[h.b for h in cs])
 end
 
-# How the cell c meets the polyhedron H.P: 0 misses, 1 touches, 2 inside.
-# A cell within CELL_MEETS_TOL (relative) of a halfspace still touches it, as for the LazySets.isdisjoint function.
-const CELL_MEETS_TOL = 1e-9
+# How the cell c meets the polyhedron H.P: 0 misses, 1 touches, 2 inside. Outward: a cell within MODAL_TOL (relative) of
+# a halfspace still touches it, and is inside only by MODAL_TOL.
 function cell_meets(H::CellHalfSpaces{N}, grid::Grid{N}, c::CartesianIndex{N}) where N
     cut = 0
     g = grid.granularity
@@ -34,9 +33,9 @@ function cell_meets(H::CellHalfSpaces{N}, grid::Grid{N}, c::CartesianIndex{N}) w
             lo += a > 0 ? a * l : a * u
             hi += a > 0 ? a * u : a * l
         end
-        tol = CELL_MEETS_TOL * max(1.0, abs(H.b[k]), abs(lo), abs(hi))
+        tol = MODAL_TOL * max(1.0, abs(H.b[k]), abs(lo), abs(hi))
         lo > H.b[k] + tol && return 0
-        hi > H.b[k] + tol && (cut += 1)
+        hi > H.b[k] - tol && (cut += 1)
     end
     cut == 0 && return 2
     cut == 1 && return 1

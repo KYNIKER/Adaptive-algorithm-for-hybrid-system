@@ -186,7 +186,7 @@ function leaves(ctx::SimpleContext, loc::SimpleLocation, set, (lo, hi)::Bounds)
         min(bound, ρ(a, set)) > b + MODAL_TOL || continue
         beyond = clip_to_polyhedron(set, ([-a], [-b]))
         beyond === nothing && (isfinite(bound) ? (return true) : continue) # exact bounds beat an inexact clip
-        in_guard(guard) = all(((c, d),) -> (isapprox(c, -a; atol=MODAL_TOL) && isapprox(d, -b; atol=MODAL_TOL)) || ρ(c, beyond) <= d, zip(guard...))
+        in_guard(guard) = all(((c, d),) -> (isapprox(c, -a; atol=MODAL_TOL) && isapprox(d, -b; atol=MODAL_TOL)) || ρ(c, beyond) <= d + MODAL_TOL, zip(guard...))
         any(in_guard, loc.guards) || return true
     end
     return false

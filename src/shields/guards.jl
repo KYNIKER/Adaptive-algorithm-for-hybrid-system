@@ -38,13 +38,14 @@ function ReACT_guards(δ⁻::Float64, δ⁺::Float64, end_time::Float64, dirs, b
     error("ReACT_guards: the time stepping passed the end of the interval")
 end
 
-# True if the set plus the input misses the polyhedron, tested per halfspace.
-misses_polyhedron(set::Zonotope, input_min, moved_dirs, bounds) = any(i -> lower_ρ(moved_dirs[i], set) + input_min[i] > bounds[i], eachindex(bounds))
+# True if the set plus the input misses the polyhedron, tested per halfspace; outward: within MODAL_TOL counts as touching.
+misses_polyhedron(set::Zonotope, input_min, moved_dirs, bounds) = any(i -> lower_ρ(moved_dirs[i], set) + input_min[i] > bounds[i] + MODAL_TOL, eachindex(bounds))
 
+# Outward: all inside only by MODAL_TOL, some inside within MODAL_TOL.
 function all_inside(set, offset, dir, bound)
     res = true
     @inbounds @simd for i in eachindex(offset, dir, bound)
-        res = res && (offset[i] + ρ(dir[i], set) <= bound[i])
+        res = res && (offset[i] + ρ(dir[i], set) <= bound[i] - MODAL_TOL)
     end
     return res
 end
@@ -52,7 +53,7 @@ end
 function all_inside(set, dir, bound)
     res = true
     @inbounds @simd for i in eachindex(dir, bound)
-        res = res && (ρ(dir[i], set) <= bound[i])
+        res = res && (ρ(dir[i], set) <= bound[i] - MODAL_TOL)
     end
     return res
 end
@@ -60,7 +61,7 @@ end
 function all_inside(set, input::LazySet, dir, bound)
     res = true
     @inbounds @simd for i in eachindex(dir, bound)
-        res = res && (ρ(dir[i], set) + ρ(dir[i], input) <= bound[i])
+        res = res && (ρ(dir[i], set) + ρ(dir[i], input) <= bound[i] - MODAL_TOL)
     end
     return res
 end
@@ -68,7 +69,7 @@ end
 function some_inside(set, input::LazySet, dir, bound)
     res = true
     @inbounds @simd for i in eachindex(dir, bound)
-        res = res && (lower_ρ(dir[i], set) + lower_ρ(dir[i], input) <= bound[i])
+        res = res && (lower_ρ(dir[i], set) + lower_ρ(dir[i], input) <= bound[i] + MODAL_TOL)
     end
     return res
 end
@@ -76,7 +77,7 @@ end
 function some_inside(set, dir, bound)
     res = true
     @inbounds @simd for i in eachindex(dir, bound)
-        res = res && (lower_ρ(dir[i], set) <= bound[i])
+        res = res && (lower_ρ(dir[i], set) <= bound[i] + MODAL_TOL)
     end
     return res
 end

@@ -1,4 +1,4 @@
-# modal_simple on leaves: aligned boxes of finest cells, split where they lost a choice and border other choices.
+# modal_simple on leaves: aligned boxes of finest cells, split where they lost a choice, around the border of other choices.
 # A leaf's successors are finest cells within its parent's: the parent over-approximates the leaf, so refining only allows more.
 
 # own within outer, per choice: outer over-approximates own, and stands in where own is bad.
@@ -60,20 +60,27 @@ function simple_adaptive_shield(ctx::SimpleContext{D}, L::Int, act_needs_safe_fl
     for layer in 1:nl, c in CartesianIndices(cld.(nc, factor(0)))
         add_leaf!(0, c, layer, 0)
     end
-    bits = shield()
+    bits = shield() # updated in place below: the closures capture it, and a reassigned captured variable is boxed
     verbose && println("Level 0: $(length(level)) leaves, $(count(==(0), bits)) dead")
 
-    # Split leaves that lost a choice and border a leaf with other choices: there a finer partition can separate safe from unsafe.
+    # Split the leaves that lost a choice and border a leaf with other choices, grown by 2^round rings of leaves that lost a
+    # choice: splitting revives leaves next to the boundary, so it moves outward, and the growing rings follow it in few rounds.
     everything(id) = reduce(|, (one(T) << ai for ai in 1:n_acts if enabled[ai][id]); init=one(T))
+    imperfect(id) = active[id] && level[id] < L && bits[id] != everything(id)
     neighbourhood = CartesianIndices(ntuple(_ -> -1:1, D))
-    function on_boundary(id)
-        (active[id] && level[id] < L && bits[id] != everything(id)) || return false
-        b, layer = box(id), layer_of[id]
-        return any(x -> any(o -> (y = x + o; checkbounds(Bool, leaf_of, y, layer) && !(y in b) && bits[leaf_of[y, layer]] != bits[id]), neighbourhood), b)
+    neighbours(id) = let b = box(id), layer = layer_of[id]
+        unique!(Int[leaf_of[y, layer] for x in b for o in neighbourhood for y in (x + o,) if checkbounds(Bool, leaf_of, y, layer) && !(y in b)])
     end
+    on_boundary(id) = imperfect(id) && any(v -> bits[v] != bits[id], neighbours(id))
+    to_check = collect(1:length(level)) # leaves whose boundary status may have changed
     rounds = 0
     while rounds < max_rounds
-        split = filter(on_boundary, eachindex(level))
+        split, ring = Set{Int}(filter(on_boundary, unique!(to_check))), Int[]
+        append!(ring, split)
+        for _ in 1:2^rounds
+            ring = unique!([v for id in ring for v in neighbours(id) if !(v in split) && imperfect(v)])
+            union!(split, ring)
+        end
         isempty(split) && break
         rounds += 1
         for id in split
@@ -83,22 +90,33 @@ function simple_adaptive_shield(ctx::SimpleContext{D}, L::Int, act_needs_safe_fl
                 all(i -> (ch[i] - 1) * factor(l + 1)[i] < nc[i], 1:D) && add_leaf!(l + 1, ch, layer_of[id], id)
             end
         end
-        bits = shield()
+        old_bits = copy(bits)
+        copy!(bits, shield())
+        empty!(to_check) # new leaves and leaves whose choices changed, with their neighbours
+        for id in eachindex(level)
+            active[id] && (id > length(old_bits) || bits[id] != old_bits[id]) && (push!(to_check, id); append!(to_check, neighbours(id)))
+        end
         verbose && println("Round $rounds: split $(length(split)), active per level ", [count(id -> active[id] && level[id] == l, eachindex(level)) for l in 0:L])
     end
 
-    # Each finest cell takes its leaf's choices; an action no location of the cell can take is allowed exactly where waiting is.
-    allowed = zeros(T, nc..., nl)
+    allowed = finest_allowed(ctx, bits, leaf_of, unsafe)
+    levels = [count(id -> active[id] && level[id] == l, eachindex(level)) for l in 0:L]
+    verbose && println("Rounds: $rounds, active per level $levels, dead finest cells: $(count(==(0), allowed))")
+    return grid, allowed, nothing, (; ctx, levels, leaf_level=Int8[level[id] for id in leaf_of], rounds)
+end
+
+# Each finest cell takes its leaf's choices; an action no location of the cell can take is allowed exactly where waiting is.
+function finest_allowed(ctx::SimpleContext{D}, bits::Vector{T}, leaf_of::Array{Int32}, unsafe::BitArray) where {D,T}
+    allowed = zeros(T, size(leaf_of))
     for k in CartesianIndices(allowed)
         c, layer = CartesianIndex(ntuple(i -> k[i], D)), k[D+1]
-        isempty(starting(ctx, c, layer)) && (allowed[k] = unsafe[k] ? zero(T) : one(T); continue)
+        locs = starting(ctx, c, layer)
+        isempty(locs) && (allowed[k] = unsafe[k] ? zero(T) : one(T); continue)
         a = bits[leaf_of[k]]
-        for ai in 1:n_acts
-            can_act(ctx, c, layer, ai) || (a = isodd(a) ? a | (one(T) << ai) : a & ~(one(T) << ai))
+        for ai in eachindex(ctx.action_ids)
+            any(li -> ctx.may_act[li][ai][c], locs) || (a = isodd(a) ? a | (one(T) << ai) : a & ~(one(T) << ai))
         end
         allowed[k] = a
     end
-    levels = [count(id -> active[id] && level[id] == l, eachindex(level)) for l in 0:L]
-    verbose && println("Rounds: $rounds, active per level $levels, dead finest cells: $(count(==(0), allowed))")
-    return grid, allowed, nothing, (; ctx, levels, leaf_level=Int8[level[id] for id in leaf_of])
+    return allowed
 end

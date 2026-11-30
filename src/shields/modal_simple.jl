@@ -150,6 +150,7 @@ function reach!(out::Vector{PeriodEnd}, ctx::SimpleContext, li::Int, X, D::Int, 
 
     for k in min(k0, W == 0 ? total : D):(total-1)
         piece = minkowski_sum(linear_map(dyn.Φ[k+1], disc[ctx.δ⁻]), dyn.V[k+1])
+        W > 0 && k >= D && push!(out, (li, piece, bounds)) # states with k + 1 steps left end here, before any return below
         if k >= k0
             any(set -> some_inside(piece, set...), ctx.unsafe) && return false
             all_jumped = false
@@ -166,7 +167,6 @@ function reach!(out::Vector{PeriodEnd}, ctx::SimpleContext, li::Int, X, D::Int, 
             end
             all_jumped && return true
         end
-        W > 0 && k >= D && push!(out, (li, piece, bounds)) # states with k + 1 steps left end here
     end
     if W == 0
         final = flowed(dyn, X, total)

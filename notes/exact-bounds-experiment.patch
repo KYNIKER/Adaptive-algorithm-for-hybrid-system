@@ -1,0 +1,317 @@
+diff --git a/src/shields/modal_shared.jl b/src/shields/modal_shared.jl
+index 58b97b6..aa3ff05 100644
+--- a/src/shields/modal_shared.jl
++++ b/src/shields/modal_shared.jl
+@@ -104,3 +104,139 @@ end
+ # Whole-period discretization of shape G, from which any box of that shape is discretized (CellDiscretization).
+ period_discretization(dyn::Dynamics, U, G::Matrix{Float64}, δ⁻::Float64, δ⁺::Float64) =
+     CellDiscretization(Zonotope(zeros(size(G, 1)), G), (; δ⁻, δ⁺, dyn.A, dyn.P2A_abs, phiDict=dyn.step_Φ, inputDict=dyn.step_input, U), Val(size(G, 1)))
++
++# Exact bounds (approach 3): on axes a location only translates, the end value is a sum of products of the model's floats,
++# so it is computed exactly in rationals (model constants read by q), with a flag for an upper end that is not attained (as UPPAAL's (bound, strictness)).
++# Other axes keep float bounds, widened outward by MODAL_TOL. Cells are looked up exactly: cell k is [L + (k-1)g, L + kg).
++const Q = Rational{Int64} # Julia's rational arithmetic is checked: an overflow throws, it never rounds
++const QINF = Q(1, 0)
++const Q_OF = Dict{Float64,Q}() # memo: rationalize is slow, and a model has few constants
++q(x::Real) = get!(() -> Q(rationalize(BigInt, Float64(x))), Q_OF, Float64(x)) # a model constant as written: the simplest rational within an ulp of its float (0.2 is 1/5)
++
++struct ExactBounds
++    lo::Vector{Q}
++    hi::Vector{Q}
++    open::BitVector # hi is not attained
++end
++
++# A transition x = T x₀ + c followed by a period of flow, for a cell centered at m with half-widths r.
++struct ExactMap
++    exact::BitVector # the end value is exact: A is nilpotent, or the target only translates the axis, and the input does not vary on it
++    Tq::Matrix{Q}
++    cq::Vector{Q}
++    rq::Vector{Q}
++    open::BitVector # some x₀ⱼ with Tᵢⱼ > 0 is at the open end of its cell
++    Tf::Matrix{Float64} # the float map Φ T, for the other axes
++    cf::Vector{Float64}
++    rf::Vector{Float64}
++    tracked::BitVector # the input does not vary on the axis
++end
++
++# f() if its rational arithmetic fits Q, else nothing: the axis then falls back to float bounds.
++exactly(f) = try f() catch e; e isa Union{OverflowError,InexactError} ? nothing : rethrow() end
++
++# Exact Φ(p), ∫₀ᵖΦ and the axes whose input never varies, when A is nilpotent (Φ(p) = Σ Aᵏpᵏ/k!); else only the translated axes.
++function exact_flow(dyn::Dynamics, U, p::Q, n::Int)
++    A, GU = q.(dyn.A), q.(genmat(U))
++    powers = [Matrix{Q}(I, n, n)]
++    while length(powers) <= n && any(!iszero, powers[end])
++        push!(powers, powers[end] * A)
++    end
++    iszero(powers[end]) || return Matrix{Q}(I, n, n), p * Matrix{Q}(I, n, n), BitVector(iszero(view(A, i, :)) && iszero(view(GU, i, :)) for i in 1:n)
++    pop!(powers) # the zero power
++    Φq, Ψq, t = zeros(Q, n, n), zeros(Q, n, n), Q(1) # t = pᵏ/k!, by products only: ^ squares and can overflow needlessly
++    for (k, Aᵏ) in enumerate(powers)
++        Φq += Aᵏ * t
++        t = t * p / k
++        Ψq += Aᵏ * t
++    end
++    return Φq, Ψq, BitVector(all(Aᵏ -> iszero(view(Aᵏ * GU, i, :)), powers) for i in 1:n)
++end
++
++function ExactMap(grid::Grid, dyn::Dynamics, U, (T, c)::Affine, half::Vector{Float64}, steps::Int, δ⁻::Float64)
++    Φ, V, n = dyn.Φ[steps+1], dyn.V[steps+1], length(c)
++    exact, open, Tq, cq, rq = falses(n), falses(n), zeros(Q, n, n), zeros(Q, n), zeros(Q, n)
++    flow = exactly(() -> exact_flow(dyn, U, steps * q(δ⁻), n))
++    for i in 1:n
++        (flow !== nothing && flow[3][i]) || continue
++        Φq, Ψq = flow
++        row = exactly() do
++            t = vec(Φq[i:i, :] * q.(T))
++            t, (Φq[i:i, :] * q.(c) + Ψq[i:i, :] * q.(LazySets.center(U)))[1], sum(abs.(t) .* q.(half))
++        end
++        row === nothing && continue
++        Tq[i, :], cq[i], rq[i] = row
++        exact[i], open[i] = true, any(j -> Tq[i, j] > 0 && grid.numCells[j] > 1, axes(T, 2))
++    end
++    Tf = Φ * T
++    tracked = BitVector(iszero(view(genmat(V), i, :)) for i in 1:n)
++    return ExactMap(exact, Tq, cq, rq, open, Tf, Φ * c + LazySets.center(V), abs.(Tf) * half, tracked)
++end
++
++# The bounds of the cell centered at mq (exactly) and mf (as a float) after the map.
++# The bounds of the cell centered at mq (exactly) and mf (as a float) after the map. A float bound is rounded outward to
++# 2⁻²⁰ of a cell (on the grid's lower corner Lq and granularity gq), so it stays a small rational.
++function end_bounds(M::ExactMap, mq::Vector{Q}, mf::Vector{Float64}, grid::Grid, Lq::Vector{Q}, gq::Q)
++    n = length(mq)
++    lo, hi, open = fill(-QINF, n), fill(QINF, n), falses(n)
++    snap(x, i, round) = Lq[i] + gq * Q(round(Int, (x - grid.lower[i]) / grid.granularity * 2^20) + (round === floor ? -1 : 1), 2^20)
++    for i in 1:n
++        if M.exact[i]
++            t = M.cq[i]
++            for j in 1:n
++                iszero(M.Tq[i, j]) || (t += M.Tq[i, j] * mq[j])
++            end
++            lo[i], hi[i], open[i] = t - M.rq[i], t + M.rq[i], M.open[i]
++        elseif M.tracked[i]
++            t = dot(view(M.Tf, i, :), mf) + M.cf[i]
++            w = M.rf[i] + MODAL_TOL * max(1.0, abs(t) + M.rf[i]) # outward over float rounding
++            lo[i], hi[i] = snap(t - w, i, floor), snap(t + w, i, ceil)
++        end
++    end
++    return ExactBounds(lo, hi, open)
++end
++
++# Exact jumped_bounds: x := M x + j with D′ to D′ + W′ steps left; nothing if no state can jump.
++function jumped_bounds(b::ExactBounds, guard::Halfspaces, M::Matrix{Float64}, j::Vector{Float64}, from::Vector{Float64}, to::Vector{Float64}, D′::Int, W′::Int, δ⁻::Float64, at_start::Bool)
++    n = length(j)
++    lo, hi, open = fill(-QINF, n), fill(QINF, n), falses(n)
++    for i in 1:n
++        isnan(to[i]) && continue
++        rate = q(to[i])
++        least, most = minmax(rate * D′ * q(δ⁻), rate * (D′ + W′) * q(δ⁻))
++        most_open = to[i] > 0 && !at_start # the most time left needs a jump at the piece's start, which the piece before covers
++        if iszero(view(M, i, :))
++            lo[i], hi[i], open[i] = q(j[i]) + least, q(j[i]) + most, most_open
++        elseif from[i] == to[i] && M[i, i] == 1 && count(!iszero, view(M, i, :)) == 1
++            l, h, h_open = b.lo[i], b.hi[i], b.open[i]
++            for (a, c) in zip(guard...) # a guard halfspace on this axis alone bounds the state at the jump
++                (a[i] != 0 && count(!iszero, a) == 1) || continue
++                lim = q(c) / q(a[i])
++                if a[i] > 0
++                    cand = lim + most
++                    cand < h ? ((h, h_open) = (cand, most_open)) : (cand == h && (h_open |= most_open))
++                else
++                    l = max(l, lim + least)
++                end
++            end
++            (l > h || (l == h && h_open)) && return nothing
++            lo[i], hi[i], open[i] = l + q(j[i]), h + q(j[i]), h_open
++        end
++    end
++    return ExactBounds(lo, hi, open)
++end
++
++# keep_lo, keep_hi of touching_cells, from an exact lookup (Lq, gq: the grid's lower corner and granularity, by q).
++# An open upper end on a border excludes the cell above it.
++function cell_bounds(grid::Grid{D}, b::ExactBounds, Lq::Vector{Q}, gq::Q) where D
++    function index(x, i, open)
++        x == -QINF && return 0
++        x == QINF && return grid.numCells[i] + 1
++        q = (x - Lq[i]) / gq
++        f = floor(Int, q)
++        open && q == f && (f -= 1)
++        return Int(clamp(f, -1, grid.numCells[i])) + 1
++    end
++    keep_lo = ntuple(i -> index(b.lo[i], i, false), D)
++    return keep_lo, ntuple(i -> max(index(b.hi[i], i, b.open[i]), keep_lo[i]), D)
++end
+diff --git a/src/shields/modal_simple.jl b/src/shields/modal_simple.jl
+index dd1e7d3..78ff1d9 100644
+--- a/src/shields/modal_simple.jl
++++ b/src/shields/modal_simple.jl
+@@ -1,8 +1,7 @@
+ # modal.jl reduced to its method: all axes alike, every cell computed once, bad events pushed back (flat.jl).
+-# Successors are the touching_cells of each end set, within its Bounds (modal_shared.jl).
++# Successors are the touching_cells of each end set, within its ExactBounds (modal_shared.jl), for an exact cell lookup.
+ 
+-const EndMap = Tuple{Matrix{Float64},Vector{Float64},Vector{Float64}} # T′, lo, hi: a cell centered at m ends in [T′ m + lo, T′ m + hi]
+-const PeriodEnd = Tuple{Int,Zonotope{Float64,Vector{Float64},Matrix{Float64}},Bounds} # location, set, bounds
++const PeriodEnd = Tuple{Int,Zonotope{Float64,Vector{Float64},Matrix{Float64}},ExactBounds} # location, set, bounds
+ 
+ struct SimpleLocation{D}
+     dynamics::Dynamics
+@@ -11,8 +10,8 @@ struct SimpleLocation{D}
+     rate::Vector{Float64} # rate of each axis that only translates, NaN otherwise
+     starts::BitArray{D} # cells that start a period here
+     fast::BitArray{D} # cells whose block's flowpipe over a period touches no guard and no unsafe set
+-    still::EndMap # waiting
+-    act_ends::Vector{EndMap} # per entry of the location's actions
++    still::ExactMap # waiting
++    act_ends::Vector{ExactMap} # per entry of the location's actions
+     discs::Vector{Dict{Tuple{Matrix{Float64},Float64},Union{Nothing,CellDiscretization{D}}}} # per depth, per (shape, δ⁺); nothing: seen once
+ end
+ 
+@@ -30,6 +29,9 @@ struct SimpleContext{D,S}
+     layers::Vector{Vector{Int}}
+     unsafe::Vector{Halfspaces}
+     statespace::Halfspaces
++    faces::Vector{Q} # per halfspace a·x <= b of the state space, b / aᵢ on its axis i
++    lowerq::Vector{Q} # the grid's lower corner and granularity, as model constants (q)
++    gq::Q
+     cell::Matrix{Float64} # generators of a cell
+     action_ids::Vector{Int}
+     may_act::Vector{Vector{BitArray{D}}} # [location][action]: some state of the cell is in the guard
+@@ -51,15 +53,15 @@ function SimpleContext(system::ModalHybridSystem, p::Float64, g::Float64, δ⁻,
+     unsafe = Halfspaces[getHalfSpaceProjections(H) for H in system.unsafe]
+     shared = Dict{Tuple{Matrix{Float64},Vector{Float64},Matrix{Float64}},Dynamics}()
+     dyns = [get!(() -> Dynamics(loc.A, loc.U, steps, δ⁻, δ⁺, alg, maxOrder, reduceOrder), shared, (loc.A, LazySets.center(loc.U), genmat(loc.U))) for loc in system.locations]
+-    end_map(dyn, (T, c)) = (dyn.Φ[steps+1] * T, end_bounds((; grid, steps), dyn, (T, c), Zonotope(zeros(D), cell))...) # linear in the cell's center
+     locations = map(zip(system.locations, dyns)) do (loc, dyn)
+         region = loc.region === nothing ? nothing : getHalfSpaceProjections(loc.region)
+         starts = BitArray(loc.starts && box_overlaps_region(region, cell_low(grid, c), cell_low(grid, c) .+ g) for c in CartesianIndices(cellshape(grid)))
+         rate = [iszero(view(loc.A, i, :)) && iszero(view(genmat(loc.U), i, :)) ? LazySets.center(loc.U)[i] : NaN for i in 1:D]
+         guards = Halfspaces[getHalfSpaceProjections(e.guard) for e in loc.edges]
+         fast = fast_cells(grid, dyn, loc.U, vcat(guards, unsafe), half, steps, δ⁻, min(δ⁺, δ⁻ * 2^floor(Int, log2(steps))), fast_block)
+-        act_ends = EndMap[end_map(dyns[a.target], (Matrix{Float64}(a.action.jumpMatrix), Vector{Float64}(a.action.jumpVector))) for a in loc.actions]
+-        SimpleLocation(dyn, loc.layer, guards, rate, starts, fast, end_map(dyn, (Matrix{Float64}(I, D, D), zeros(D))), act_ends,
++        act_ends = ExactMap[ExactMap(grid, dyns[a.target], system.locations[a.target].U, (Matrix{Float64}(a.action.jumpMatrix), Vector{Float64}(a.action.jumpVector)), half, steps, δ⁻) for a in loc.actions]
++        still = ExactMap(grid, dyn, loc.U, (Matrix{Float64}(I, D, D), zeros(D)), half, steps, δ⁻)
++        SimpleLocation(dyn, loc.layer, guards, rate, starts, fast, still, act_ends,
+             [Dict{Tuple{Matrix{Float64},Float64},Union{Nothing,CellDiscretization{D}}}() for _ in 0:max_depth])
+     end
+     layers = [[li for (li, loc) in enumerate(locations) if loc.layer == layer] for layer in 1:maximum(loc.layer for loc in locations)]
+@@ -75,7 +77,8 @@ function SimpleContext(system::ModalHybridSystem, p::Float64, g::Float64, δ⁻,
+     end
+ 
+     statespace = getHalfSpaceProjections(hyperrectangle_to_HPolyhedron(system.statespace))
+-    return SimpleContext(system, grid, steps, δ⁻, δ⁺, alg, maxOrder, reduceOrder, max_depth, locations, layers, unsafe, statespace, cell,
++    faces = [q(b) / q(a[findfirst(!iszero, a)]) for (a, b) in zip(statespace...)]
++    return SimpleContext(system, grid, steps, δ⁻, δ⁺, alg, maxOrder, reduceOrder, max_depth, locations, layers, unsafe, statespace, faces, q.(grid.lower), q(g), cell,
+         action_ids, may_act, must_act, CoverCache{D}(), exit_bad_for_flow, exit_bad_for_actions)
+ end
+ 
+@@ -123,7 +126,7 @@ function discretize(ctx::SimpleContext, li::Int, X, depth::Int, δ⁺::Float64)
+ end
+ 
+ # Appends the end sets of X, which has D to D + W steps of δ⁻ left; false if the transition is bad.
+-function reach!(out::Vector{PeriodEnd}, ctx::SimpleContext, li::Int, X, D::Int, W::Int, exit_bad::Bool, bounds::Bounds, depth::Int=0)
++function reach!(out::Vector{PeriodEnd}, ctx::SimpleContext, li::Int, X, D::Int, W::Int, exit_bad::Bool, bounds::ExactBounds, depth::Int=0)
+     depth > ctx.max_depth && return false # Zeno
+     total = D + W
+     total == 0 && (push!(out, (li, X, bounds)); return true)
+@@ -143,7 +146,7 @@ function reach!(out::Vector{PeriodEnd}, ctx::SimpleContext, li::Int, X, D::Int,
+                 clipped === nothing && continue
+                 D′ = max(D - k - 1, 0) # the piece's states have spent k to k + 1 steps here
+                 W′ = total - k - D′
+-                b = jumped_bounds(bounds, guard, e.jumpMatrix, e.jumpVector, loc.rate, ctx.locations[e.targetLoc].rate, D′, W′, ctx.δ⁻, k == 0, ctx.grid.granularity)
++                b = jumped_bounds(bounds, guard, e.jumpMatrix, e.jumpVector, loc.rate, ctx.locations[e.targetLoc].rate, D′, W′, ctx.δ⁻, k == 0)
+                 b === nothing && continue
+                 jumped = jump_set(clipped, e.jumpMatrix, e.jumpVector, ctx.maxOrder, ctx.reduceOrder)
+                 reach!(out, ctx, e.targetLoc, jumped, D′, W′, exit_bad, b, depth + 1) || return false
+@@ -164,28 +167,28 @@ function reach!(out::Vector{PeriodEnd}, ctx::SimpleContext, li::Int, X, D::Int,
+ end
+ 
+ # Whether part of the set is beyond a face of the state space and in no guard; the guard's own face halfspace is skipped.
+-function leaves(ctx::SimpleContext, loc::SimpleLocation, set, (lo, hi)::Bounds)
+-    for (a, b) in zip(ctx.statespace...)
+-        i = findfirst(!iszero, a)
+-        bound = a[i] * (a[i] > 0 ? hi[i] : lo[i])
+-        min(bound, ρ(a, set)) > b + MODAL_TOL || continue
++function leaves(ctx::SimpleContext, loc::SimpleLocation, set, bounds::ExactBounds)
++    for (f, (a, b)) in enumerate(zip(ctx.statespace...))
++        i, face = findfirst(!iszero, a), ctx.faces[f]
++        bound = a[i] > 0 ? bounds.hi[i] : bounds.lo[i]
++        tracked = abs(bound) != QINF
++        ((!tracked || (a[i] > 0 ? bound > face : bound < face)) && ρ(a, set) > b + MODAL_TOL) || continue
+         beyond = clip_to_polyhedron(set, ([-a], [-b]))
+-        beyond === nothing && (isfinite(bound) ? (return true) : continue) # exact bounds beat an inexact clip
++        beyond === nothing && (tracked ? (return true) : continue) # exact bounds beat an inexact clip
+         in_guard(guard) = all(((c, d),) -> (isapprox(c, -a; atol=MODAL_TOL) && isapprox(d, -b; atol=MODAL_TOL)) || ρ(c, beyond) <= d, zip(guard...))
+         any(in_guard, loc.guards) || return true
+     end
+     return false
+ end
+ 
+-# Sorted ids of the cells reached by the transitions (location, set, exit_bad, end map) from the cell centered at m, or nothing if one is bad.
+-function reached(ctx::SimpleContext, transitions, m::Vector{Float64})
++# Sorted ids of the cells reached by the transitions (location, set, exit_bad, end map) from the cell centered at mq (exact) and mf, or nothing if one is bad.
++function reached(ctx::SimpleContext, transitions, mq::Vector{Q}, mf::Vector{Float64})
+     out = PeriodEnd[]
+-    for (li, X, exit_bad, (T, lo, hi)) in transitions
+-        t = T * m
+-        reach!(out, ctx, li, X, ctx.steps, 0, exit_bad, (t + lo, t + hi)) || return nothing
++    for (li, X, exit_bad, map) in transitions
++        reach!(out, ctx, li, X, ctx.steps, 0, exit_bad, end_bounds(map, mq, mf, ctx.grid, ctx.lowerq, ctx.gq)) || return nothing
+     end
+     ids, succ = LinearIndices((cellshape(ctx.grid)..., length(ctx.layers))), Int32[]
+-    for (li, X, b) in out, c in touching_cells(ctx.grid, X, ctx.covers, cell_bounds(ctx.grid, b)...)
++    for (li, X, b) in out, c in touching_cells(ctx.grid, X, ctx.covers, cell_bounds(ctx.grid, b, ctx.lowerq, ctx.gq)...)
+         push!(succ, ids[c, ctx.locations[li].layer])
+     end
+     return unique!(sort!(succ))
+@@ -194,13 +197,14 @@ end
+ # Successors of waiting and per action (nothing: disabled or bad); where an action is not taken, the state just waits.
+ function cell_successors(ctx::SimpleContext, c::CartesianIndex, locs::Vector{Int})
+     Z = Zonotope(cell_low(ctx.grid, c) .+ ctx.grid.granularity / 2, ctx.cell)
+-    waiting = reached(ctx, ((li, Z, ctx.exit_bad_for_flow, ctx.locations[li].still) for li in locs), Z.center)
++    mq = [ctx.lowerq[i] + (c[i] - Q(1, 2)) * ctx.gq for i in 1:length(c)] # the exact center of the cell
++    waiting = reached(ctx, ((li, Z, ctx.exit_bad_for_flow, ctx.locations[li].still) for li in locs), mq, Z.center)
+     acts = map(eachindex(ctx.action_ids)) do ai
+         taking = filter(li -> ctx.may_act[li][ai][c], locs)
+         isempty(taking) && return nothing
+         outcomes = ((a.target, jump_set(Z, a.action.jumpMatrix, a.action.jumpVector, ctx.maxOrder, ctx.reduceOrder), ctx.exit_bad_for_actions, ctx.locations[li].act_ends[k])
+                     for li in taking for (k, a) in enumerate(ctx.system.locations[li].actions) if a.action.id == ctx.action_ids[ai])
+-        succ = reached(ctx, outcomes, Z.center)
++        succ = reached(ctx, outcomes, mq, Z.center)
+         all(li -> ctx.must_act[li][ai][c], locs) && return succ
+         return succ === nothing || waiting === nothing ? nothing : unique!(sort!(vcat(succ, waiting)))
+     end
+diff --git a/test/runtests.jl b/test/runtests.jl
+index 3487d71..f76a4c4 100644
+--- a/test/runtests.jl
++++ b/test/runtests.jl
+@@ -187,6 +187,27 @@ digest(a) = bytes2hex(sha1(reinterpret(UInt8, vec(a))))[1:12]
+         end
+     end
+ 
++    @testset "modal simple: exact cell borders" begin
++        # One clock x on [0, 2] and cells looked up exactly. Successors of cell c (as (cell, layer)) for waiting.
++        BE = ReACTShields.ReachabilityAnalysis.Exponentiation.BaseExp
++        none = HPolyhedron{Float64,Vector{Float64}}[]
++        clock(r; edges=Edge[], more=ModalLocation[]) = ModalHybridSystem(Hyperrectangle([1.0], [1.0]), none,
++            [ModalLocation(1, nothing, zeros(1, 1), Zonotope([r], zeros(1, 1)), edges, ModalAction[]), more...])
++        function succ(sys, p, g, δ⁻, c)
++            ctx = ReACTShields.SimpleContext(sys, p, g, δ⁻, δ⁻, BE, 5, 5, 16, false, false, 0)
++            w, _ = ReACTShields.cell_successors(ctx, CartesianIndex(c), [1])
++            cells = CartesianIndices((ReACTShields.cellshape(ctx.grid)..., length(ctx.layers)))
++            return Set(Tuple(cells[i]) for i in w)
++        end
++        # 0.1 is not exact in binary, but the model means 1/10: three steps of 0.1 move exactly three cells of 0.1.
++        @test succ(clock(1.0), 0.3, 0.1, 0.1, 4) == Set([(7, 1)])
++        # A shift a hair above a cell (0.25 + 2⁻⁴⁰) reaches the cell after the next one too.
++        δ = 0.25 + 2.0^-40
++        @test succ(clock(1.0), δ, 0.25, δ, 2) == Set([(3, 1), (4, 1)])
++        # Moving down by exactly one cell keeps the closed lower end on the border, so the cell below is not reached either.
++        @test succ(clock(-1.0), 0.1, 0.1, 0.1, 5) == Set([(4, 1)])
++    end
++
+     @testset "supports, merges and discretizations" begin
+         rng = MersenneTwister(5)
+         BE = ReACTShields.ReachabilityAnalysis.Exponentiation.BaseExp

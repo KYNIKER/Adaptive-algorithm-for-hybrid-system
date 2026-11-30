@@ -11,7 +11,7 @@
 #   boost     dc-dc boost converter (Karamanakos)   g=0.02 dmin=0.5   dmax=4.0   R=73.0 v_min=14.5 v_max=15.5 online=true
 #             (time in µs: dmin and dmax are in µs, the period is 50 µs)
 # Common keys: g (granularity), dmin and dmax (δ⁻ and δ⁺), online, act_needs_safe_flow, exit_bad (leaving the state space
-# is bad, for waiting and for actions; true unless given), shield (modal, or adaptive: one level of refinement from 2g
+# is bad, for waiting and for actions; true unless given), shield (modal, simple, or adaptive: one level of refinement from 2g
 # down to g), out (the png to write; by default results/<model>_<settings>.png). For example
 #
 #     julia --project=. scripts/plot_models.jl cruise_t g=0.5 v_ego=4
@@ -180,7 +180,8 @@ function synthesize(model, opts; verbose::Bool=true)
     shield = opts["shield"]
     res = shield == "modal" ? ReACTed_reachable_cell_modal(msys, p, g, δ⁻, δ⁺; kw...) :
           shield == "adaptive" ? ReACTed_reachable_cell_modal_adaptive(msys, p, 2g, 1, δ⁻, δ⁺; kw...) :
-          error("unknown shield $shield; use modal or adaptive")
+          shield == "simple" ? ReACTed_reachable_cell_modal_simple(msys, p, g, δ⁻, δ⁺; Base.structdiff(kw, (; online=true))...) : # no online mode
+          error("unknown shield $shield; use modal, adaptive or simple")
     return sys, res
 end
 

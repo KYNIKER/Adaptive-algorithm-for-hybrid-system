@@ -1,7 +1,7 @@
 # modal.jl reduced to its method: all axes alike, every cell computed once, bad events pushed back (flat.jl).
 # Successors are the touching_cells of each end set, within its Bounds (modal_shared.jl).
 
-const EndMap = Tuple{Matrix{Float64},Vector{Float64},Vector{Float64}} # T′, lo, hi: a cell centered at m ends in [T′ m + lo, T′ m + hi]
+const EndMap = Tuple{Matrix{Float64},Vector{Float64},Matrix{Float64},Vector{Float64},BitVector} # T′, c′, |T′|, open margins, untracked: a box centered at m with radius r ends in [T′m + c′ - |T′|r, T′m + c′ + |T′|r - margin]
 const PeriodEnd = Tuple{Int,Zonotope{Float64,Vector{Float64},Matrix{Float64}},Bounds} # location, set, bounds
 
 struct SimpleLocation{D}
@@ -31,6 +31,7 @@ struct SimpleContext{D,S}
     unsafe::Vector{Halfspaces}
     statespace::Halfspaces
     cell::Matrix{Float64} # generators of a cell
+    half::Vector{Float64} # its radius
     action_ids::Vector{Int}
     may_act::Vector{Vector{BitArray{D}}} # [location][action]: some state of the cell is in the guard
     must_act::Vector{Vector{BitArray{D}}} # [location][action]: every state of the cell is in the guard
@@ -51,7 +52,11 @@ function SimpleContext(system::ModalHybridSystem, p::Float64, g::Float64, δ⁻,
     unsafe = Halfspaces[getHalfSpaceProjections(H) for H in system.unsafe]
     shared = Dict{Tuple{Matrix{Float64},Vector{Float64},Matrix{Float64}},Dynamics}()
     dyns = [get!(() -> Dynamics(loc.A, loc.U, steps, δ⁻, δ⁺, alg, maxOrder, reduceOrder), shared, (loc.A, LazySets.center(loc.U), genmat(loc.U))) for loc in system.locations]
-    end_map(dyn, (T, c)) = (dyn.Φ[steps+1] * T, end_bounds((; grid, steps), dyn, (T, c), Zonotope(zeros(D), cell))...) # linear in the cell's center
+    function end_map(dyn, (T, c))
+        T′, V = dyn.Φ[steps+1] * T, dyn.V[steps+1]
+        margin = [any(j -> T′[i, j] > 0 && grid.numCells[j] > 1, 1:D) ? open_margin(g) : 0.0 for i in 1:D]
+        return (T′, dyn.Φ[steps+1] * c + LazySets.center(V), abs.(T′), margin, BitVector(!iszero(view(genmat(V), i, :)) for i in 1:D))
+    end
     locations = map(zip(system.locations, dyns)) do (loc, dyn)
         region = loc.region === nothing ? nothing : getHalfSpaceProjections(loc.region)
         starts = BitArray(loc.starts && box_overlaps_region(region, cell_low(grid, c), cell_low(grid, c) .+ g) for c in CartesianIndices(cellshape(grid)))
@@ -75,7 +80,7 @@ function SimpleContext(system::ModalHybridSystem, p::Float64, g::Float64, δ⁻,
     end
 
     statespace = getHalfSpaceProjections(hyperrectangle_to_HPolyhedron(system.statespace))
-    return SimpleContext(system, grid, steps, δ⁻, δ⁺, alg, maxOrder, reduceOrder, max_depth, locations, layers, unsafe, statespace, cell,
+    return SimpleContext(system, grid, steps, δ⁻, δ⁺, alg, maxOrder, reduceOrder, max_depth, locations, layers, unsafe, statespace, cell, half,
         action_ids, may_act, must_act, CoverCache{D}(), exit_bad_for_flow, exit_bad_for_actions)
 end
 
@@ -110,6 +115,16 @@ end
 
 cell_low(grid::Grid, c::CartesianIndex) = grid.lower .+ (Tuple(c) .- 1) .* grid.granularity
 starting(ctx::SimpleContext, c::CartesianIndex, layer::Int) = filter(li -> ctx.locations[li].starts[c], ctx.layers[layer])
+starting(ctx::SimpleContext, cells::CartesianIndices, layer::Int) = filter(li -> any(c -> ctx.locations[li].starts[c], cells), ctx.layers[layer])
+
+# The bounds of the box centered at m with radius r after the end map; same association as for a cell, so cells are unchanged.
+function box_bounds((T′, c′, A, margin, untracked)::EndMap, m::Vector{Float64}, r::Vector{Float64})
+    t, rad = T′ * m, A * r
+    lo, hi = t + (c′ - rad), t + ((c′ + rad) - margin)
+    lo[untracked] .= -Inf
+    hi[untracked] .= Inf
+    return lo, hi
+end
 can_act(ctx::SimpleContext, c::CartesianIndex, layer::Int, ai::Int) = any(li -> ctx.may_act[li][ai][c], starting(ctx, c, layer))
 flowed(dyn::Dynamics, X, k::Int) = minkowski_sum(linear_map(dyn.Φ[k+1], X), dyn.V[k+1])
 
@@ -177,12 +192,11 @@ function leaves(ctx::SimpleContext, loc::SimpleLocation, set, (lo, hi)::Bounds)
     return false
 end
 
-# Sorted ids of the cells reached by the transitions (location, set, exit_bad, end map) from the cell centered at m, or nothing if one is bad.
-function reached(ctx::SimpleContext, transitions, m::Vector{Float64})
+# Sorted ids of the cells reached by the transitions (location, set, exit_bad, end map) from the box centered at m with radius r, or nothing if one is bad.
+function reached(ctx::SimpleContext, transitions, m::Vector{Float64}, r::Vector{Float64})
     out = PeriodEnd[]
-    for (li, X, exit_bad, (T, lo, hi)) in transitions
-        t = T * m
-        reach!(out, ctx, li, X, ctx.steps, 0, exit_bad, (t + lo, t + hi)) || return nothing
+    for (li, X, exit_bad, map) in transitions
+        reach!(out, ctx, li, X, ctx.steps, 0, exit_bad, box_bounds(map, m, r)) || return nothing
     end
     ids, succ = LinearIndices((cellshape(ctx.grid)..., length(ctx.layers))), Int32[]
     for (li, X, b) in out, c in touching_cells(ctx.grid, X, ctx.covers, cell_bounds(ctx.grid, b)...)
@@ -191,17 +205,20 @@ function reached(ctx::SimpleContext, transitions, m::Vector{Float64})
     return unique!(sort!(succ))
 end
 
-# Successors of waiting and per action (nothing: disabled or bad); where an action is not taken, the state just waits.
-function cell_successors(ctx::SimpleContext, c::CartesianIndex, locs::Vector{Int})
-    Z = Zonotope(cell_low(ctx.grid, c) .+ ctx.grid.granularity / 2, ctx.cell)
-    waiting = reached(ctx, ((li, Z, ctx.exit_bad_for_flow, ctx.locations[li].still) for li in locs), Z.center)
+# Successors of waiting and per action (nothing: disabled or bad) of a box of cells starting in locs; where an action is not taken, the state just waits.
+function box_successors(ctx::SimpleContext{D}, cells::CartesianIndices{D}, locs::Vector{Int}) where D
+    len = size(cells)
+    r = len .* ctx.half
+    G = all(==(1), len) ? ctx.cell : Matrix{Float64}(genmat(remove_zero_generators(Zonotope(zeros(D), diagm(r)))))
+    Z = Zonotope(cell_low(ctx.grid, first(cells)) .+ len .* ctx.grid.granularity ./ 2, G)
+    waiting = reached(ctx, ((li, Z, ctx.exit_bad_for_flow, ctx.locations[li].still) for li in locs), Z.center, r)
     acts = map(eachindex(ctx.action_ids)) do ai
-        taking = filter(li -> ctx.may_act[li][ai][c], locs)
+        taking = filter(li -> any(c -> ctx.may_act[li][ai][c], cells), locs)
         isempty(taking) && return nothing
         outcomes = ((a.target, jump_set(Z, a.action.jumpMatrix, a.action.jumpVector, ctx.maxOrder, ctx.reduceOrder), ctx.exit_bad_for_actions, ctx.locations[li].act_ends[k])
                     for li in taking for (k, a) in enumerate(ctx.system.locations[li].actions) if a.action.id == ctx.action_ids[ai])
-        succ = reached(ctx, outcomes, Z.center)
-        all(li -> ctx.must_act[li][ai][c], locs) && return succ
+        succ = reached(ctx, outcomes, Z.center, r)
+        all(li -> all(c -> ctx.must_act[li][ai][c], cells), locs) && return succ
         return succ === nothing || waiting === nothing ? nothing : unique!(sort!(vcat(succ, waiting)))
     end
     return waiting, acts
@@ -233,7 +250,7 @@ function simple_shield(ctx::SimpleContext{D}, act_needs_safe_flow::Bool, verbose
         c, layer = split(k)
         locs = starting(ctx, c, layer)
         (dead[id] || isempty(locs)) && continue
-        waiting, act_succ = cell_successors(ctx, c, locs)
+        waiting, act_succ = box_successors(ctx, CartesianIndices(ntuple(i -> c[i]:c[i], D)), locs)
         flow[id] = waiting
         foreach(ai -> acts[ai][id] = act_succ[ai], 1:n_acts)
         computed[id] = true

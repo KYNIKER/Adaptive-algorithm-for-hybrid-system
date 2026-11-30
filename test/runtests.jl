@@ -187,6 +187,24 @@ digest(a) = bytes2hex(sha1(reinterpret(UInt8, vec(a))))[1:12]
         end
     end
 
+    @testset "modal simple adaptive: L = 0 is modal_simple, refining only allows more" begin
+        sys, p = loadCruiseControlModal_t(; sensor_range=50.0)
+        kw = (; act_needs_safe_flow=false, verbose=false)
+        @test ReACTed_reachable_cell_modal_simple_adaptive(sys, p, 1.0, 0, 0.25, 1.0; kw...)[2] == ReACTed_reachable_cell_modal_simple(sys, p, 1.0, 0.25, 1.0; kw...)[2]
+        rng = MersenneTwister(13)
+        for _ in 1:4 # random one-location systems as in the modal adaptive test
+            A = round.(-0.4 .* I(2) .+ 0.6 .* (rand(rng, 2, 2) .- 0.5); digits=2)
+            U = Zonotope(round.(rand(rng, 2) .- 0.5; digits=2), diagm(round.(0.2 .* rand(rng, 2); digits=2)))
+            edge = Edge(1, HPolyhedron([LazySets.HalfSpace([0.0, 1.0], -4.0)]), [1.0 0.0; 0.0 0.0], [0.0, 4.0])
+            act = Action(1, HPolyhedron([LazySets.HalfSpace([-1.0, 0.0], 0.0)]), [round(-rand(rng) - 0.2; digits=2) 0.0; 0.0 1.0], [0.0, 0.0])
+            rsys = ModalHybridSystem(Hyperrectangle([0.0, 0.0], [5.0, 5.0]), [HPolyhedron([LazySets.HalfSpace([-1.0, 0.0], -4.0)])],
+                [ModalLocation(1, nothing, Matrix{Float64}(A), U, [edge], [ModalAction(act, 1)])])
+            run(rounds) = ReACTed_reachable_cell_modal_simple_adaptive(rsys, 0.5, 0.5, 2, 0.125, 0.5; max_rounds=rounds, verbose=false)[2]
+            coarse, refined = run(0), run(typemax(Int))
+            @test all(refined .& coarse .== coarse)
+        end
+    end
+
     @testset "supports, merges and discretizations" begin
         rng = MersenneTwister(5)
         BE = ReACTShields.ReachabilityAnalysis.Exponentiation.BaseExp

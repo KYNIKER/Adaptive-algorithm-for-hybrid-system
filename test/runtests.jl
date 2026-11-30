@@ -167,7 +167,61 @@ digest(a) = bytes2hex(sha1(reinterpret(UInt8, vec(a))))[1:12]
         sys = ModalHybridSystem(loadBouncingBallShieldedWithInput()[1])
         args = (sys, 0.1, 0.03, 0.001, 0.032)
         kw = (; exit_bad_for_flow=false, exit_bad_for_actions=false, verbose=false)
-        @test ReACTed_reachable_cell_modal_simple(args...; kw...)[2] == ReACTed_reachable_cell_modal(args...; kw...)[2]
+        allowed = ReACTed_reachable_cell_modal_simple(args...; kw...)[2]
+        @test allowed == ReACTed_reachable_cell_modal(args...; kw...)[2]
+        @test digest(allowed) == "2dd65db3c6ab"
+    end
+
+    @testset "modal simple: reference results, with and without fast cells" begin
+        # Pinned on 2026-11-30 (after optimizations #1-#22). Fast cells only skip work, so fast_block = 0 gives the same.
+        cases = (("cruise_t, range 50", (loadCruiseControlModal_t(; sensor_range=50.0)..., 1.0, 0.25, 1.0), (; act_needs_safe_flow=false), 18992, "d43b7403bc19"),
+            ("oil pump 0.2", (loadOilPumpModal(; period=0.2)..., 0.2, 0.1, 0.2), (;), 57535, "70c911a69fcf"),
+            ("boost", (loadBoostConverterKaramanakos()..., 0.04, 0.5, 8.0), (;), 37713, "252f6ade489e"))
+        for (name, args, kw, dead, sha) in cases
+            @testset "$name" begin
+                allowed = ReACTed_reachable_cell_modal_simple(args...; kw..., verbose=false)[2]
+                @test count(==(0), allowed) == dead
+                @test digest(allowed) == sha
+                @test ReACTed_reachable_cell_modal_simple(args...; kw..., fast_block=0, verbose=false)[2] == allowed
+            end
+        end
+    end
+
+    @testset "supports, merges and discretizations" begin
+        rng = MersenneTwister(5)
+        BE = ReACTShields.ReachabilityAnalysis.Exponentiation.BaseExp
+        # lower_ρ is -ρ(-d, Z) without negating d, bit for bit.
+        @test all(1:200) do _
+            n = rand(rng, 1:4)
+            Z = Zonotope(randn(rng, n), randn(rng, n, rand(rng, 1:6)))
+            d = randn(rng, n)
+            ReACTShields.lower_ρ(d, Z) === -ρ(-d, Z)
+        end
+        # Exactly parallel generators merge into one, of their summed length, and zeros are dropped.
+        @test ReACTShields.merge_parallel([[1.0, 2.0], [0.0, 0.0], [-2.0, -4.0], [0.0, 1.0]]) == [[3.0, 6.0], [0.0, 1.0]]
+        # Merging with a box never loses part of the zonotope, even for generators only parallel up to the tolerance.
+        @test all(1:200) do _
+            n = rand(rng, 2:4)
+            base = randn(rng, n)
+            gens = [rand(rng) < 0.7 ? rand(rng, (-2.0, 0.5, 3.0)) .* base .+ 1e-14 .* randn(rng, n) : randn(rng, n) for _ in 1:rand(rng, 2:8)]
+            box = zeros(n)
+            merged = ReACTShields.merge_parallel(gens; box)
+            Z = Zonotope(zeros(n), reduce(hcat, gens))
+            M = Zonotope(zeros(n), hcat(reduce(hcat, merged), diagm(box)))
+            all(_ -> (d = randn(rng, n); ρ(d, M) >= ρ(d, Z) - 1e-12 * norm(d)), 1:20)
+        end
+        # The one-off decomposed construction gives the sets of CellDiscretization, up to rounding.
+        @test all(1:50) do _
+            n = rand(rng, 2:3)
+            A = round.(randn(rng, n, n) .* 0.5; digits=2)
+            U = Zonotope(randn(rng, n), diagm(abs.(randn(rng, n)) .* 0.1))
+            δ⁻, δ⁺ = 0.1, 0.1 * 2^rand(rng, 0:3)
+            dyn = ReACTShields.Dynamics(A, U, 8, δ⁻, 0.8, BE, 5, 5)
+            X = Zonotope(randn(rng, n), randn(rng, n, rand(rng, 1:4)))
+            one = ReACTShields.decomposed_discretization(X, δ⁻, δ⁺, dyn.A, dyn.P2A_abs, dyn.step_Φ, U, dyn.step_input)
+            cd = ReACTShields.discretize_cell!(ReACTShields.period_discretization(dyn, U, Matrix(genmat(X)), δ⁻, δ⁺), LazySets.center(X))
+            keys(one) == keys(cd) && all(l -> all(_ -> (d = randn(rng, n); isapprox(ρ(d, one[l]), ρ(d, cd[l]); rtol=1e-12, atol=1e-12)), 1:10), keys(one))
+        end
     end
 
     @testset "modal: an action outside its guard does nothing" begin

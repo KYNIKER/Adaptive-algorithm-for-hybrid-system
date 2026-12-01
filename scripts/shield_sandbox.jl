@@ -21,9 +21,10 @@ cscheme = palette(:matter, 2^length(euclideanHybridSystem.Act)+1; rev=true)
 
 #can_wait = (allowed .& 0x01) .!= 0
 #can_act(ai) = ((allowed .>> ai) .& 0x01) .!= 0   # ai is the position in Act
-# Every shield returns grid, allowed, lost, info (see choice_type in src/shields/flat.jl); info holds what only that shield has, here info.ctx
+# Every shield returns grid, allowed, lost, info (see choice_type in src/shields/choices.jl); info holds what only that shield has, here info.ctx
 
-@time grid, allowed, lost, info = ReACTed_reachable_cell_modal_simple(CCsys, tc, 0.5, 0.125, 0.25)
+@time grid, allowed, lost, info = synthesize_shield_per_cell(CCsys, tc, 0.5, 0.125, 0.25)
+#@time grid, allowed, lost, info = synthesize_shield(CCsys, tc, 0.5, 0, 0.125, 0.25) # levels = 0: the same as synthesize_shield_per_cell
 
 
 shield = grid

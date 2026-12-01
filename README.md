@@ -16,8 +16,9 @@ reachability/            the reachability benchmarks: ReACTed.jl, testsuite.jl, 
 
 | Shield | File | For |
 |---|---|---|
-| `ReACTed_reachable_cell_modal_simple` | shields/modal_simple.jl | systems with several locations and discrete modes, every cell computed once |
-| `ReACTed_reachable_cell_modal_simple_adaptive` | shields/modal_simple_adaptive.jl | the same on leaves of cells, refined on the boundary of the safe region |
+| `synthesize_shield` | shields/shield.jl | systems with several locations and discrete modes, on leaves of cells refined on the boundary of the safe region; `levels = 0` computes every cell once |
+| `synthesize_shield_per_cell` | shields/legacy_shields.jl | the old shield, every cell computed once |
+| `synthesize_shield_legacy` | shields/legacy_shields.jl | the old refining shield |
 
 A system without discrete modes, such as the bouncing ball (an `EuclideanHybridSystem`), runs through them as
 `ModalHybridSystem(system)`. Leaving the state space is bad unless `exit_bad_for_flow` or `exit_bad_for_actions` is false.
@@ -32,7 +33,7 @@ and at cell borders and state-space faces it snaps a value onto the border, wher
 The shields are sound up to rounding within that tolerance.
 
 Every shield returns `grid, allowed, lost, info`. `allowed` holds a bit per choice for each cell: bit 0 is waiting a
-period, bit `i` the `i`-th action. A cell where nothing is allowed is dead. See `allowed_choices` in src/shields/flat.jl.
+period, bit `i` the `i`-th action. A cell where nothing is allowed is dead. See `allowed_choices` in src/shields/choices.jl.
 In every shield, trying an action outside its guard does nothing, so there it is allowed exactly when waiting is. In a
 cell partly inside the guard, the states outside it wait, so the action's successors include the waiting ones.
 Each prints its progress and a short summary; pass `verbose=false` to keep it quiet.

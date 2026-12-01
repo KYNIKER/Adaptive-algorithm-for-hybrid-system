@@ -1,3 +1,5 @@
+# The flow of sets under one location's dynamics, clipping to polyhedra and resets.
+
 dense_zonotope(Z::Zonotope) = Zonotope(Vector{Float64}(LazySets.center(Z)), Matrix{Float64}(genmat(Z)))
 
 # Everything needed to flow a set under one (A, U). Φ[k+1] and V[k+1] solve the dynamics exactly for k*δ⁻.
@@ -46,21 +48,6 @@ function Dynamics(A::Matrix{Float64}, U, steps::Int, δ⁻::Float64, δ⁺::Floa
     return Dynamics(A, step_Φ, step_Φt, step_input, P2A_abs, Φ, V)
 end
 
-function first_touch(dyn::Dynamics, disc, sets, steps::Int, δ⁻::Float64, δ⁺::Float64)
-    k0 = steps
-    for (vectors, bounds) in sets
-        time, flag = ReACT_guards(δ⁻, δ⁺, steps * δ⁻, map(copy, vectors), bounds, dyn.step_Φt, disc, dyn.step_input) # dirs are moved in place
-        if flag != 0
-            k0 = min(k0, round(Int, time / δ⁻))
-        end
-    end
-    return k0
-end
-
-
-# True if a guard has the halfspace -a ⋅ x <= -b, so it borders the state-space face a ⋅ x <= b.
-bordered_by(guards, a, b; atol) = any(((v, w),) -> any(i -> isapprox(v[i], -a; atol) && isapprox(w[i], -b; atol), eachindex(v)), guards)
-
 # Over-approximates the part of Z in the polyhedron, widened outward by MODAL_TOL, with one strip intersection per halfspace that cuts it.
 function clip_to_polyhedron(Z, polyhedron)
     res = Z
@@ -75,11 +62,10 @@ function clip_to_polyhedron(Z, polyhedron)
     return res
 end
 
-function jump_set(Z, M::Matrix{Float64}, j::Vector{Float64}, maxOrder::Int, reduceOrder::Int)
+# Z after x := M x + j, reduced to reduceOrder once its order exceeds maxOrder.
+function apply_reset(Z, M::Matrix{Float64}, j::Vector{Float64}, maxOrder::Int, reduceOrder::Int)
     res = remove_zero_generators(Zonotope(M * LazySets.center(Z) + j, M * genmat(Z)))
     size(genmat(res), 2) == 0 && return Zonotope(LazySets.center(res), zeros(length(j), 1))
-    if maxOrder > 0 && LazySets.order(res) > maxOrder
-        res = reduce_order(res, reduceOrder)
-    end
-    return res isa Zonotope{Float64,Vector{Float64},Matrix{Float64}} ? res : dense_zonotope(res) # res owns fresh arrays: no copy needed
+    maxOrder > 0 && LazySets.order(res) > maxOrder && (res = reduce_order(res, reduceOrder))
+    return res isa Zonotope{Float64,Vector{Float64},Matrix{Float64}} ? res : dense_zonotope(res)
 end

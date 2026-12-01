@@ -1,6 +1,6 @@
 # Times the modal shields and prints dead cells and digests, to check an optimization keeps the result. From the repo root:
-#     julia --project=. scripts/bench_shields.jl [shield=simple|simple_adaptive|both] [models=ball,cruise50,cruise200,oil0.2,oil1.6,boost]
-# simple_adaptive refines one level from twice the granularity; both runs the two.
+#     julia --project=. scripts/bench_shields.jl [shield=per_cell|legacy|shield|both] [models=ball,cruise50,cruise200,oil0.2,oil1.6,boost]
+# legacy and shield refine one level from twice the granularity; both runs per_cell and legacy.
 using SHA, Printf
 include(joinpath(@__DIR__, "..", "src", "ReACTShields.jl"))
 using .ReACTShields
@@ -15,11 +15,12 @@ const MODELS = Dict(
     "oil1.6" => () -> ((loadOilPumpModal(; period=1.6)..., 0.2, 0.1, 1.6), (;)),
     "boost" => () -> ((loadBoostConverterKaramanakos()..., 0.04, 0.5, 8.0), (;)),
 )
-const SHIELDS = Dict("simple" => ReACTed_reachable_cell_modal_simple,
-    "simple_adaptive" => (sys, p, g, args...; kw...) -> ReACTed_reachable_cell_modal_simple_adaptive(sys, p, 2g, 1, args...; kw...))
+const SHIELDS = Dict("per_cell" => synthesize_shield_per_cell,
+    "legacy" => (sys, p, g, args...; kw...) -> synthesize_shield_legacy(sys, p, 2g, 1, args...; kw...),
+    "shield" => (sys, p, g, args...; kw...) -> synthesize_shield(sys, p, 2g, 1, args...; kw...))
 
 opts = Dict(split(a, "="; limit=2) for a in ARGS)
-shields = get(opts, "shield", "simple") == "both" ? ["simple", "simple_adaptive"] : [get(opts, "shield", "simple")]
+shields = get(opts, "shield", "per_cell") == "both" ? ["per_cell", "legacy"] : [get(opts, "shield", "per_cell")]
 models = split(get(opts, "models", "ball,cruise50,cruise200,oil0.2,oil1.6,boost"), ",")
 
 for name in models, s in shields

@@ -60,9 +60,9 @@ function parse_args(args)
         ball_configs = [
             Dict("g" => "0.02", "dmin" => "0.001", "dmax" => "0.032", "online" => "true", "exit_bad" => "false", "shield" => "simple"),
             Dict("g" => "0.01", "dmin" => "0.001", "dmax" => "0.032", "online" => "true", "exit_bad" => "false", "shield" => "simple"),
-            Dict("g" => "0.02", "dmin" => "0.001", "dmax" => "0.032", "online" => "false", "exit_bad" => "false", "shield" => "simple"),
-            Dict("g" => "0.01", "dmin" => "0.001", "dmax" => "0.032", "online" => "false", "exit_bad" => "false", "shield" => "simple"),
-            Dict("g" => "0.01", "dmin" => "0.001", "dmax" => "0.032", "online" => "true", "exit_bad" => "false", "shield" => "simple_adaptive"),
+            #Dict("g" => "0.02", "dmin" => "0.001", "dmax" => "0.032", "online" => "false", "exit_bad" => "false", "shield" => "simple"),
+            #Dict("g" => "0.01", "dmin" => "0.001", "dmax" => "0.032", "online" => "false", "exit_bad" => "false", "shield" => "simple"),
+            #Dict("g" => "0.01", "dmin" => "0.001", "dmax" => "0.032", "online" => "true", "exit_bad" => "false", "shield" => "simple_adaptive"),
             Dict("g" => "0.01", "dmin" => "0.001", "dmax" => "0.032", "online" => "false", "exit_bad" => "false", "shield" => "simple_adaptive")
         ]
         for bc in ball_configs
@@ -75,7 +75,7 @@ function parse_args(args)
 
         op_configs = [
             Dict("g" => "0.2", "dmin" => "0.1", "dmax" => "0.2", "period" => "0.2", "online" => "true", "shield"=>"simple"),
-            Dict("g" => "0.2", "dmin" => "0.1", "dmax" => "0.2", "period" => "0.2", "online" => "false", "shield"=>"simple"),
+            Dict("g" => "0.1", "dmin" => "0.1", "dmax" => "0.2", "period" => "0.2", "online" => "false", "shield"=>"simple"),
             Dict("g" => "0.1", "dmin" => "0.1", "dmax" => "0.2", "period" => "0.2", "online" => "true", "shield"=>"simple_adaptive")
         ]
         for opc in op_configs
@@ -89,7 +89,7 @@ function parse_args(args)
         cc_configs = [
             Dict("g" => "1.0", "dmin" => "0.125", "dmax" => "1.0", "v_ego" => "0.0", "sensor_range" => "200.0", "online" => "true", "act_needs_safe_flow" => "false", "shield"=>"simple"),
             Dict("g" => "0.5", "dmin" => "0.125", "dmax" => "0.5", "v_ego" => "0.0", "sensor_range" => "200.0", "online" => "true", "act_needs_safe_flow" => "false", "shield"=>"simple"),
-            Dict("g" => "1.0", "dmin" => "0.125", "dmax" => "1.0", "v_ego" => "0.0", "sensor_range" => "200.0", "online" => "false", "act_needs_safe_flow" => "false", "shield"=>"simple"),
+            Dict("g" => "0.5", "dmin" => "0.125", "dmax" => "1.0", "v_ego" => "0.0", "sensor_range" => "200.0", "online" => "false", "act_needs_safe_flow" => "false", "shield"=>"simple"),
             Dict("g" => "0.5", "dmin" => "0.125", "dmax" => "1.0", "v_ego" => "0.0", "sensor_range" => "200.0", "online" => "true", "act_needs_safe_flow" => "false", "shield"=>"simple_adaptive")
         ]
 
@@ -103,7 +103,7 @@ function parse_args(args)
 
         boost_configs = [
             Dict("g" => "0.02", "dmin" => "0.5", "dmax" => "4.0", "R" => "73.0", "v_min" => "14.5", "v_max" => "15.5", "online" => "true", "shield"=>"simple"),
-            Dict("g" => "0.02", "dmin" => "0.5", "dmax" => "4.0", "R" => "73.0", "v_min" => "14.5", "v_max" => "15.5", "online" => "false", "shield"=>"simple"),
+            #Dict("g" => "0.02", "dmin" => "0.5", "dmax" => "4.0", "R" => "73.0", "v_min" => "14.5", "v_max" => "15.5", "online" => "false", "shield"=>"simple"),
             Dict("g" => "0.01", "dmin" => "0.5", "dmax" => "4.0", "R" => "73.0", "v_min" => "14.5", "v_max" => "15.5", "online" => "true", "shield"=>"simple"),
             Dict("g" => "0.01", "dmin" => "0.5", "dmax" => "4.0", "R" => "73.0", "v_min" => "14.5", "v_max" => "15.5", "online" => "true", "shield"=>"simple_adaptive")
         ]
@@ -208,7 +208,7 @@ end
 models, optss = parse_args(ARGS)
 for (model, opts) in zip(models, optss)
     settings = join(("$k=$(opts[k])" for k in sort(collect(keys(opts))) if k != "out"), "_")
-    out = get(opts, "out", joinpath(@__DIR__, "..", "results", "$(model)_$(settings).png"))
+    out = get(opts, "out", joinpath(@__DIR__, "..", "results/shields", "$(model)_$(settings).png"))
     mkpath(dirname(out))
     println("warm-up at g = $(WARMUP_G[model])")
     #VSCodeServer.@profview synthesize(model, merge(opts, Dict("g" => WARMUP_G[model])); verbose=false)

@@ -1,4 +1,4 @@
-# Regression tests for the shields, synthesize_shield_per_cell and synthesize_shield_legacy. Run from the repository root with
+# Regression tests for synthesize_shield. Run from the repository root with
 #     julia --project=. test/runtests.jl
 # The reference values pin what each shield computes, so a change in them means a shield now computes something
 # different. If that is intended, update the values and say why in the commit.
@@ -18,7 +18,7 @@ digest(a) = bytes2hex(sha1(reinterpret(UInt8, vec(a))))[1:12]
         # Outward tolerances (2026-11-30) cost about 2900 cells; before, the dead counts were those of the removed Euclidean shields (732669, 231284).
         for (exits, dead, sha) in ((true, 735581, "b3e1e019f013"), (false, 234191, "9ecbe415f98a"))
             @testset "leaving the state space bad: $exits" begin
-                allowed = synthesize_shield_per_cell(msys, p, g, δ⁻, δ⁺; exit_bad_for_flow=exits, exit_bad_for_actions=exits, verbose=false)[2]
+                allowed = synthesize_shield(msys, p, g, 0, δ⁻, δ⁺; exit_bad_for_flow=exits, exit_bad_for_actions=exits, verbose=false)[2]
                 @test size(allowed) == (1500, 750, 1)
                 @test count(==(0), allowed) == dead
                 @test digest(allowed) == sha
@@ -28,7 +28,7 @@ digest(a) = bytes2hex(sha1(reinterpret(UInt8, vec(a))))[1:12]
             end
         end
         @testset "adaptive, granularity 0.04 to 0.02, leaving allowed" begin
-            run(rounds=typemax(Int)) = synthesize_shield_legacy(msys, p, 2g, 1, δ⁻, δ⁺; max_rounds=rounds, exit_bad_for_flow=false, exit_bad_for_actions=false, verbose=false)[2]
+            run(rounds=typemax(Int)) = synthesize_shield(msys, p, 2g, 1, δ⁻, δ⁺; max_rounds=rounds, exit_bad_for_flow=false, exit_bad_for_actions=false, verbose=false)[2]
             allowed = run()
             @test count(==(0), allowed) == 523264
             @test digest(allowed) == "61a84db6e748"
@@ -39,7 +39,7 @@ digest(a) = bytes2hex(sha1(reinterpret(UInt8, vec(a))))[1:12]
 
     @testset "oil pump: switching does nothing during the latency" begin
         sys, p = loadOilPumpModal(; period=0.2)
-        allowed = synthesize_shield_per_cell(sys, p, 0.2, 0.1, 0.2; verbose=false)[2]
+        allowed = synthesize_shield(sys, p, 0.2, 0, 0.1, 0.2; verbose=false)[2]
         for layer in (OILPUMP_OFF_LOCKED, OILPUMP_ON_LOCKED) # so switching is allowed exactly when waiting is
             @test all(b -> b == 0x00 || b == 0x07, allowed[:, :, :, layer])
         end
@@ -52,7 +52,7 @@ digest(a) = bytes2hex(sha1(reinterpret(UInt8, vec(a))))[1:12]
         unsafe = [HPolyhedron([LazySets.HalfSpace([-1.0, 0.0], -9.0)])]
         reset = Action(1, HPolyhedron([LazySets.HalfSpace([-1.0, 0.0], 0.0)]), [0.0 0.0; 0.0 1.0], [0.0, 0.0])
         sys = ModalHybridSystem(statespace, unsafe, [ModalLocation(1, nothing, [0.0 1.0; 0.0 0.0], Zonotope([0.0, 0.0], zeros(2, 2)), Edge[], [ModalAction(reset, 1)])])
-        allowed = synthesize_shield_per_cell(sys, 5.0, 1.0, 0.25, 0.5; act_needs_safe_flow=false, verbose=false)[2]
+        allowed = synthesize_shield(sys, 5.0, 1.0, 0, 0.25, 0.5; act_needs_safe_flow=false, verbose=false)[2]
         @test vec(allowed[:, 1, 1]) == [0x03, 0x03, 0x03, 0x02, 0x02, 0x02, 0x02, 0x02, 0x00, 0x00]
     end
 
@@ -62,7 +62,7 @@ digest(a) = bytes2hex(sha1(reinterpret(UInt8, vec(a))))[1:12]
         guard = HPolyhedron([LazySets.HalfSpace([1.0, 0.0], 0.0), LazySets.HalfSpace([0.0, -1.0], -5.0)])
         sys = ModalHybridSystem(Hyperrectangle([5.0, 5.0], [5.0, 5.0]), [HPolyhedron([LazySets.HalfSpace([0.0, -1.0], -9.5)])],
             [ModalLocation(1, nothing, zeros(2, 2), Zonotope([-1.0, 0.0], zeros(2, 2)), [Edge(1, guard, [0.0 0.0; 0.0 1.0], [10.0, 0.0])], ModalAction[])])
-        allowed = synthesize_shield_per_cell(sys, 0.5, 1.0, 0.25, 0.5; verbose=false)[2]
+        allowed = synthesize_shield(sys, 0.5, 1.0, 0, 0.25, 0.5; verbose=false)[2]
         @test vec(allowed[1, :, 1]) == [0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x00]
     end
 
@@ -107,7 +107,7 @@ digest(a) = bytes2hex(sha1(reinterpret(UInt8, vec(a))))[1:12]
         U = Zonotope([1.0, 0.0], zeros(2, 2))
         reset = Action(1, HPolyhedron([LazySets.HalfSpace([-1.0, 0.0], -5.0)]), [0.0 0.0; 0.0 1.0], [0.0, 0.0])
         sys = ModalHybridSystem(statespace, unsafe, [ModalLocation(1, nothing, zeros(2, 2), U, Edge[], [ModalAction(reset, 1)])])
-        grid, allowed, _, _ = synthesize_shield_per_cell(sys, 1.0, 0.3, 0.01, 0.04; verbose=false)
+        grid, allowed, _, _ = synthesize_shield(sys, 1.0, 0.3, 0, 0.01, 0.04; verbose=false)
         row = allowed[:, 1, 1]
         lower(i) = grid.lower[1] + (i - 1) * grid.granularity
         @test all(i -> row[i] == 0x03, findall(i -> lower(i) < 7.5, eachindex(row)))  # outside the guard acting is the same as waiting
@@ -115,35 +115,34 @@ digest(a) = bytes2hex(sha1(reinterpret(UInt8, vec(a))))[1:12]
         @test all(i -> row[i] == 0x00, findall(i -> lower(i) >= 8.7, eachindex(row)))
     end
 
-    @testset "per-cell shield: the ball" begin
+    @testset "levels = 0: the ball" begin
         sys = ModalHybridSystem(loadBouncingBallShieldedWithInput()[1])
-        allowed = synthesize_shield_per_cell(sys, 0.1, 0.03, 0.001, 0.032; exit_bad_for_flow=false, exit_bad_for_actions=false, verbose=false)[2]
+        allowed = synthesize_shield(sys, 0.1, 0.03, 0, 0.001, 0.032; exit_bad_for_flow=false, exit_bad_for_actions=false, verbose=false)[2]
         @test digest(allowed) == "995eb9e1bcc5"
     end
 
-    @testset "per-cell shield: reference results, with and without fast cells" begin
+    @testset "levels = 0: reference results, with and without fast cells" begin
         # Pinned on 2026-11-30 (outward tolerances). Fast cells only skip work, so fast_block = 0 gives the same.
         cases = (("cruise_t, range 50", (loadCruiseControlModal_t(; sensor_range=50.0)..., 1.0, 0.25, 1.0), (; act_needs_safe_flow=false), 18992, "f2802f909b8f"),
             ("oil pump 0.2", (loadOilPumpModal(; period=0.2)..., 0.2, 0.1, 0.2), (;), 57564, "656d47323567"),
             ("boost", (loadBoostConverterKaramanakos()..., 0.04, 0.5, 8.0), (;), 37713, "252f6ade489e"))
         for (name, args, kw, dead, sha) in cases
             @testset "$name" begin
-                allowed = synthesize_shield_per_cell(args...; kw..., verbose=false)[2]
+                allowed = synthesize_shield(args[1:3]..., 0, args[4:5]...; kw..., verbose=false)[2]
                 @test count(==(0), allowed) == dead
                 @test digest(allowed) == sha
-                @test synthesize_shield_per_cell(args...; kw..., fast_block=0, verbose=false)[2] == allowed
+                @test synthesize_shield(args[1:3]..., 0, args[4:5]...; kw..., fast_block=0, verbose=false)[2] == allowed
             end
         end
     end
 
-    @testset "legacy shield: levels = 0 is the per-cell shield, refining only allows more" begin
+    @testset "levels = 1: reference results, refining only allows more" begin
         sys, p = loadCruiseControlModal_t(; sensor_range=50.0)
         kw = (; act_needs_safe_flow=false, verbose=false)
-        @test synthesize_shield_legacy(sys, p, 1.0, 0, 0.25, 1.0; kw...)[2] == synthesize_shield_per_cell(sys, p, 1.0, 0.25, 1.0; kw...)[2]
-        # Reference results, one level from 2g (pinned on 2026-11-30): cruise reaches the per-cell shield's result exactly.
-        @test digest(synthesize_shield_legacy(sys, p, 2.0, 1, 0.25, 1.0; kw...)[2]) == "f2802f909b8f"
+        # Pinned on 2026-11-30; cruise reaches the levels = 0 result at g exactly.
+        @test digest(synthesize_shield(sys, p, 2.0, 1, 0.25, 1.0; kw...)[2]) == "f2802f909b8f"
         bsys, bp = loadBoostConverterKaramanakos()
-        boost = synthesize_shield_legacy(bsys, bp, 0.08, 1, 0.5, 8.0; verbose=false)[2]
+        boost = synthesize_shield(bsys, bp, 0.08, 1, 0.5, 8.0; verbose=false)[2]
         @test (count(==(0), boost), digest(boost)) == (39446, "8dff501581bd")
         rng = MersenneTwister(13)
         for _ in 1:4 # random one-location systems as in the modal adaptive test
@@ -153,7 +152,7 @@ digest(a) = bytes2hex(sha1(reinterpret(UInt8, vec(a))))[1:12]
             act = Action(1, HPolyhedron([LazySets.HalfSpace([-1.0, 0.0], 0.0)]), [round(-rand(rng) - 0.2; digits=2) 0.0; 0.0 1.0], [0.0, 0.0])
             rsys = ModalHybridSystem(Hyperrectangle([0.0, 0.0], [5.0, 5.0]), [HPolyhedron([LazySets.HalfSpace([-1.0, 0.0], -4.0)])],
                 [ModalLocation(1, nothing, Matrix{Float64}(A), U, [edge], [ModalAction(act, 1)])])
-            run(rounds) = synthesize_shield_legacy(rsys, 0.5, 0.5, 2, 0.125, 0.5; max_rounds=rounds, verbose=false)[2]
+            run(rounds) = synthesize_shield(rsys, 0.5, 0.5, 2, 0.125, 0.5; max_rounds=rounds, verbose=false)[2]
             coarse, refined = run(0), run(typemax(Int))
             @test all(refined .& coarse .== coarse)
         end

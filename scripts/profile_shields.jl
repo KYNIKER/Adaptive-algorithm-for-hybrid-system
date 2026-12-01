@@ -3,11 +3,11 @@
 #     julia --project=. scripts/profile_shields.jl <model> [allocs=false]
 #
 # Models (small on purpose, so a profile takes a few minutes at most):
-#   cruise_t       loadCruiseControlModal_t, sensor range 50, g = 1, δ 0.25-1, act_needs_safe_flow = false (synthesize_shield_per_cell)
-#   cruise         loadCruiseControlModal, sensor range 50, g = 1, δ 0.25-1 (synthesize_shield_per_cell)
-#   oilpump        loadOilPumpModal, period 0.2, g = 0.2, δ 0.2-0.4 (synthesize_shield_per_cell)
-#   ball           bouncing ball with input, g = 0.03, δ 0.001-0.032 (synthesize_shield_per_cell, as ModalHybridSystem)
-#   ball_adaptive  bouncing ball with input, g0 = 0.06, L = 1, δ 0.001-0.032 (synthesize_shield_legacy)
+#   cruise_t       loadCruiseControlModal_t, sensor range 50, g = 1, δ 0.25-1, act_needs_safe_flow = false (levels = 0)
+#   cruise         loadCruiseControlModal, sensor range 50, g = 1, δ 0.25-1 (levels = 0)
+#   oilpump        loadOilPumpModal, period 0.2, g = 0.2, δ 0.2-0.4 (levels = 0)
+#   ball           bouncing ball with input, g = 0.03, δ 0.001-0.032 (levels = 0, as ModalHybridSystem)
+#   ball_adaptive  bouncing ball with input, g0 = 0.06, levels = 1, δ 0.001-0.032
 # The ball leaves the state space as allowed, as its old Euclidean shields did in effect.
 #
 # It compiles the code with a warm-up on a coarser grid (twice the granularity), then does one run under @timed and the
@@ -39,13 +39,13 @@ if startswith(model, "ball")
     sys, T = loadBouncingBallShieldedWithInput()
     msys = ModalHybridSystem(sys)
     exits = (; exit_bad_for_flow=false, exit_bad_for_actions=false)
-    synthesize(scale=1) = model == "ball" ? synthesize_shield_per_cell(msys, T, 0.03scale, 0.001, 0.032; exits..., verbose=false) :
-                          synthesize_shield_legacy(msys, T, 0.06scale, 1, 0.001, 0.032; exits..., verbose=false)
+    synthesize(scale=1) = model == "ball" ? synthesize_shield(msys, T, 0.03scale, 0, 0.001, 0.032; exits..., verbose=false) :
+                          synthesize_shield(msys, T, 0.06scale, 1, 0.001, 0.032; exits..., verbose=false)
 else
     sys, T, g, δ⁻, δ⁺, ansf = model == "cruise_t" ? (loadCruiseControlModal_t(; sensor_range=50.0)..., 1.0, 0.25, 1.0, false) :
                              model == "cruise" ? (redirect_stdout(() -> loadCruiseControlModal(; sensor_range=50.0), devnull)..., 1.0, 0.25, 1.0, true) :
                              (loadOilPumpModal(; period=0.2)..., 0.2, 0.2, 0.4, true)
-    synthesize(scale=1) = synthesize_shield_per_cell(sys, T, scale * g, δ⁻, δ⁺; act_needs_safe_flow=ansf, verbose=false)
+    synthesize(scale=1) = synthesize_shield(sys, T, scale * g, 0, δ⁻, δ⁺; act_needs_safe_flow=ansf, verbose=false)
 end
 
 synthesize(2) # warm-up, so the run leaves out compilation

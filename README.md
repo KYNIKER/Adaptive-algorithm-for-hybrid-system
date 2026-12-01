@@ -17,10 +17,8 @@ reachability/            the reachability benchmarks: ReACTed.jl, testsuite.jl, 
 | Shield | File | For |
 |---|---|---|
 | `synthesize_shield` | shields/shield.jl | systems with several locations and discrete modes, on leaves of cells refined on the boundary of the safe region; `levels = 0` computes every cell once |
-| `synthesize_shield_per_cell` | shields/legacy_shields.jl | the old shield, every cell computed once |
-| `synthesize_shield_legacy` | shields/legacy_shields.jl | the old refining shield |
 
-A system without discrete modes, such as the bouncing ball (an `EuclideanHybridSystem`), runs through them as
+A system without discrete modes, such as the bouncing ball (an `EuclideanHybridSystem`), runs through it as
 `ModalHybridSystem(system)`. Leaving the state space is bad unless `exit_bad_for_flow` or `exit_bad_for_actions` is false.
 It is checked at the end of each period, so a state that leaves and comes
 back within a period is not caught: whatever must never happen belongs in the unsafe sets.

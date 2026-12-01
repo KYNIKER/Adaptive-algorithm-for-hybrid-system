@@ -94,9 +94,6 @@ end
 SuccessorLists(lists) = foldl(push_successors!, lists; init=SuccessorLists())
 successors(s::SuccessorLists, b::Int) = view(s.pool, s.off[b]:(s.off[b+1]-1))
 
-allowed_choices(::Type{T}, flow::Vector{Union{Nothing,Vector{Int32}}}, acts::Vector{Vector{Union{Nothing,Vector{Int32}}}}, rest...) where T =
-    allowed_choices(T, SuccessorLists(flow), SuccessorLists(Iterators.flatten(acts)), rest...)
-
 # The choice bits of every id, a fixpoint pushing bad choices back along predecessors; acts holds action ai of id k as list (ai - 1) n + k.
 function allowed_choices(::Type{T}, flow::SuccessorLists, acts::SuccessorLists, computed::BitVector, dead::BitVector, act_needs_safe_flow::Bool, flow_empty_ok::Bool, act_empty_ok::Bool) where T
     n = length(computed)

@@ -38,3 +38,4 @@ gr-temp/*
 
 performanceTest.jl
 *.jld2
+notes/

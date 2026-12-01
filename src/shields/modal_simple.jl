@@ -107,7 +107,7 @@ function in_fast(grid::Grid{D}, loc::SimpleLocation{D}, X) where D
     cells = ntuple(D) do i
         r = sum(abs, view(G, i, :))
         f = floor(Int, (c[i] - r - grid.lower[i]) / g) + 1
-        f:max(f, ceil(Int, (c[i] + r - grid.lower[i]) / g))
+        f:max(f, ceil(Int, (c[i]+r-grid.lower[i])/g))
     end
     all(i -> 1 <= first(cells[i]) && last(cells[i]) <= grid.numCells[i], 1:D) || return false
     return all(k -> loc.fast[k], CartesianIndices(cells))
@@ -132,7 +132,7 @@ flowed(dyn::Dynamics, X, k::Int) = minkowski_sum(linear_map(dyn.Φ[k+1], X), dyn
 function discretize(ctx::SimpleContext, li::Int, X, depth::Int, δ⁺::Float64)
     dyn, U, cache, key = ctx.locations[li].dynamics, ctx.system.locations[li].U, ctx.locations[li].discs[depth+1], (genmat(X), δ⁺)
     cd = get(cache, key, false)
-    cd === false && (cache[key] = nothing; return decomposed_discretization(X, ctx.δ⁻, δ⁺, dyn.A, dyn.P2A_abs, dyn.step_Φ, U, dyn.step_input)) # first use: no build
+    cd === false && (cache[key]=nothing; return decomposed_discretization(X, ctx.δ⁻, δ⁺, dyn.A, dyn.P2A_abs, dyn.step_Φ, U, dyn.step_input)) # first use: no build
     cd === nothing && (cd = cache[key] = period_discretization(dyn, U, key[1], ctx.δ⁻, δ⁺))
     return discretize_cell!(cd, LazySets.center(X))
 end
@@ -148,7 +148,7 @@ function reach!(out::Vector{PeriodEnd}, ctx::SimpleContext, li::Int, X, D::Int, 
     disc = fast ? nothing : discretize(ctx, li, X, depth, δ⁺)
     k0 = fast ? total : first_touch(dyn, disc, Iterators.flatten((loc.guards, ctx.unsafe)), total, ctx.δ⁻, δ⁺)
 
-    for k in min(k0, W == 0 ? total : D):(total-1)
+    for k in min(k0, W==0 ? total : D):(total-1)
         piece = minkowski_sum(linear_map(dyn.Φ[k+1], disc[ctx.δ⁻]), dyn.V[k+1])
         W > 0 && k >= D && push!(out, (li, piece, bounds)) # states with k + 1 steps left end here, before any return below
         if k >= k0
@@ -158,7 +158,7 @@ function reach!(out::Vector{PeriodEnd}, ctx::SimpleContext, li::Int, X, D::Int, 
                 clipped = some_inside(piece, guard...) ? clip_to_polyhedron(piece, guard) : nothing
                 clipped === nothing && continue
                 D′ = max(D - k - 1, 0) # the piece's states have spent k to k + 1 steps here
-                W′ = total - k - D′
+                W′ = total - k - D′ # always W'>0 
                 b = jumped_bounds(bounds, guard, e.jumpMatrix, e.jumpVector, loc.rate, ctx.locations[e.targetLoc].rate, D′, W′, ctx.δ⁻, k == 0, ctx.grid.granularity)
                 b === nothing && continue
                 jumped = jump_set(clipped, e.jumpMatrix, e.jumpVector, ctx.maxOrder, ctx.reduceOrder)

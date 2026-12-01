@@ -43,6 +43,6 @@ export Grid, Edge, Action, EuclideanHybridSystem, ModalHybridSystem, ModalLocati
 export loadBouncingBallShielded, loadBouncingBallShieldedWithInput, loadBouncingBallNoEdges
 export loadOilPumpModal, plot_oil_pump, OILPUMP_OFF_FREE, OILPUMP_OFF_LOCKED, OILPUMP_ON_FREE, OILPUMP_ON_LOCKED, OILPUMP_PIECES
 export loadCruiseControl, loadCruiseControlModal, loadCruiseControlModal_t, plot_cruise, CRUISE_DECELERATE, CRUISE_NEUTRAL, CRUISE_ACCELERATE
-export loadBoostConverterKaramanakos, BOOST_OFF, BOOST_ON
+export loadBoostConverterKaramanakos, loadBoostConverterKaramanakosVaryingLoad, BOOST_OFF, BOOST_ON
 
 end

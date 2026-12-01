@@ -34,3 +34,8 @@ results/.gitkeep
 # Plotting Results
 plotResults/*
 plotResults/.gitkeep
+gr-temp/*
+
+performanceTest.jl
+*.jld2
+notes/
